@@ -12,6 +12,7 @@ interface AppSettings {
   alwaysOnTop: boolean;
   clickThroughLocked: boolean;
   showKeyBubbles: boolean;
+  showChatBubble: boolean;
   soundEnabled: boolean;
   autostart: boolean;
   catBreed: string;
@@ -68,6 +69,7 @@ let settings: AppSettings = {
   alwaysOnTop: true,
   clickThroughLocked: false,
   showKeyBubbles: true,
+  showChatBubble: true,
   soundEnabled: true,
   autostart: false,
   catBreed: 'black',
@@ -179,6 +181,7 @@ function syncUI(): void {
   setCheck('chk-sound', settings.soundEnabled);
   setCheck('chk-top', settings.alwaysOnTop);
   setCheck('chk-autostart', settings.autostart);
+  setCheck('chk-chat-bubble', settings.showChatBubble);
   setCheck('chk-mcp', settings.mcpEnabled);
   setCheck('chk-obs', Boolean(settings.obsEnabled));
   setCheck('chk-obs-hide', Boolean(settings.obsEnabled && settings.obsHidePet));
@@ -556,6 +559,9 @@ async function bootstrap(): Promise<void> {
         break;
       case 'toggle-autostart':
         void applySettingsPatch({ autostart: !settings.autostart });
+        break;
+      case 'toggle-chat-bubble':
+        void applySettingsPatch({ showChatBubble: !settings.showChatBubble });
         break;
       case 'toggle-obs': {
         const nextObs = !settings.obsEnabled;

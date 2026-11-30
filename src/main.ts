@@ -29,6 +29,8 @@ interface AppSettings {
   alwaysOnTop: boolean;
   clickThroughLocked: boolean;
   showKeyBubbles: boolean;
+  /** 是否显示聊天入口气泡（默认开启） */
+  showChatBubble?: boolean;
   soundEnabled: boolean;
   autostart: boolean;
   catBreed: string;
@@ -137,6 +139,7 @@ let settings: AppSettings = {
   alwaysOnTop: true,
   clickThroughLocked: false,
   showKeyBubbles: true,
+  showChatBubble: true,
   soundEnabled: true,
   autostart: false,
   catBreed: 'black',
@@ -1462,6 +1465,18 @@ function syncChatBubbleBounds(): void {
 
 function placeChatBubble(): void {
   if (!chatBubbleEl) return;
+  // 用户关掉了聊天入口：连悬停命中区一起停，
+  // 否则鼠标靠近一块看不见的区域还会被"停住"，行为很怪。
+  if (settings.showChatBubble === false) {
+    if (!chatBubbleEl.classList.contains('hidden')) {
+      chatBubbleEl.classList.add('hidden');
+    }
+    if (chatBubbleBoundsKey !== '') {
+      chatBubbleBoundsKey = '';
+      void invoke('set_chat_bubble_bounds', { bounds: null });
+    }
+    return;
+  }
   const anchor = engine.getChatAnchorClientPoint();
   if (!anchor) {
     if (!chatBubbleEl.classList.contains('hidden')) {

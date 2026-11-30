@@ -11,6 +11,10 @@ fn default_mcp_enabled() -> bool {
     true
 }
 
+fn default_true_value() -> bool {
+    true
+}
+
 fn default_privacy_password_guard() -> bool {
     true
 }
@@ -167,6 +171,9 @@ pub struct AppSettings {
     pub keyboard_orientation: String,
     #[serde(default = "default_privacy_password_guard")]
     pub privacy_password_guard: bool,
+    /// 是否显示右脸颊外侧的聊天入口气泡。关掉后连悬停命中区一起停。
+    #[serde(default = "default_true_value")]
+    pub show_chat_bubble: bool,
     #[serde(default = "default_tail_key_mode")]
     pub tail_key_mode: String,
     #[serde(default = "default_tail_key_ids")]
@@ -206,6 +213,7 @@ impl Default for AppSettings {
             keyboard_layout: default_keyboard_layout(),
             keyboard_orientation: default_keyboard_orientation(),
             privacy_password_guard: default_privacy_password_guard(),
+            show_chat_bubble: true,
             tail_key_mode: default_tail_key_mode(),
             tail_key_ids: default_tail_key_ids(),
             obs_enabled: default_obs_enabled(),
