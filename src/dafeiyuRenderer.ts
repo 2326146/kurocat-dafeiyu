@@ -70,6 +70,9 @@ interface EmoParticle {
  */
 export class DaFeiYuRenderer {
   private sprites: Record<'idle' | 'blink' | 'shy' | 'happy' | 'angry', HTMLImageElement>;
+  /** 开心表情的滞回状态：避免 energy 在阈值附近逐帧横跳造成闪烁 */
+  private happyLatch = false;
+
   private hairBangsCanvas: HTMLCanvasElement | null = null;
   private hairBangsAttempted = false;
   private headphoneLayer: HTMLCanvasElement | null = null;
@@ -314,7 +317,7 @@ export class DaFeiYuRenderer {
   public update(dt: number, now: number, layout: DaFeiYuLayout): void {
     this.bodyBob *= Math.exp(-12 * dt);
 
-    const isHappy = !layout.privacyMode && layout.petEnergy > 0.25;
+    const isHappy = this.computeHappy(layout.petEnergy, layout.privacyMode);
     const isTyping =
       !layout.privacyMode &&
       (now - this.lastKeyAt < 550 ||
@@ -623,6 +626,23 @@ export class DaFeiYuRenderer {
     };
   }
 
+  /**
+   * 开心用滞回判断：高于 0.28 才开心，低于 0.22 才收起来。
+   * 原来直接用 petEnergy > 0.25，能量在阈值附近抖动时表情会逐帧反复切换。
+   */
+  private computeHappy(energy: number, privacy: boolean): boolean {
+    if (privacy) {
+      this.happyLatch = false;
+      return false;
+    }
+    if (this.happyLatch) {
+      if (energy < 0.22) this.happyLatch = false;
+    } else if (energy > 0.28) {
+      this.happyLatch = true;
+    }
+    return this.happyLatch;
+  }
+
   private ensureHairBangsCanvas(img: HTMLImageElement): HTMLCanvasElement | null {
     if (this.hairBangsAttempted) return this.hairBangsCanvas;
     if (!img.complete || img.naturalWidth <= 0) return null;
@@ -850,7 +870,7 @@ export class DaFeiYuRenderer {
   /** Layer 1 (drawn BEFORE keyboard & mouse): waist-anchored whale tail + BigFish sprite + Live2D eyes + soft blush. */
   public renderBody(ctx: CanvasRenderingContext2D, now: number, layout: DaFeiYuLayout): void {
     const g = this.computeGeom(now, layout);
-    const isHappy = !layout.privacyMode && layout.petEnergy > 0.25;
+    const isHappy = this.computeHappy(layout.petEnergy, layout.privacyMode);
     const isBlinking = now < this.blinkUntil;
 
     // Draw whale tail behind body sprite & keyboard so its root emerges naturally from her waist
@@ -954,7 +974,7 @@ export class DaFeiYuRenderer {
     const shR = g.spritePointToWorld(0.61, 0.653);
     const tailRoot = g.spritePointToWorld(0.56, 0.785);
 
-    const isHappy = !layout.privacyMode && layout.petEnergy > 0.25;
+    const isHappy = this.computeHappy(layout.petEnergy, layout.privacyMode);
     const mouseMode =
       !layout.privacyMode &&
       !isHappy &&
