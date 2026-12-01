@@ -1,5 +1,7 @@
 import idleUrl from './assets/dafeiyu/notail_idle.png';
-import blinkUrl from './assets/dafeiyu/notail_blink.png';
+// 眨眼用的立绘是从 idle 重新合成出来的：只替换眼睛区域的像素，
+// 脸颊、腮红、嘴角、明暗都保持 idle 原样，整图切换也不会「变脸」。
+import blinkUrl from './assets/dafeiyu/notail_blink_soft.png';
 import shyUrl from './assets/dafeiyu/notail_shy.png';
 import happyUrl from './assets/dafeiyu/notail_happy2.png';
 import angryUrl from './assets/dafeiyu/notail_angry.png';
@@ -905,38 +907,6 @@ export class DaFeiYuRenderer {
         ctx.scale(g.drawW / 224, g.drawH / 278);
         this.renderLiveEyes(ctx, this.eyeGazeX, this.eyeGazeY, this.sprites.idle);
         ctx.restore();
-      }
-
-      // 眨眼：身体保持 idle，只在两只眼睛的轮廓里叠上 blink 图的闭眼部分。
-      // 这样只有眼皮在动，脸的其余部分（腮红、嘴角、明暗）完全不变。
-      if (isBlinking && exprKey === 'idle') {
-        const blinkImg = this.sprites.blink;
-        if (blinkImg && blinkImg.complete && blinkImg.naturalWidth > 0) {
-          const span = Math.max(1, this.blinkUntil - this.blinkStart);
-          const t = Math.min(1, Math.max(0, (now - this.blinkStart) / span));
-          // 0 → 1 → 0 的闭合包络，避免硬切
-          const lidAmt = Math.sin(Math.PI * t);
-          if (lidAmt > 0.02) {
-            ctx.save();
-            ctx.translate(-g.drawW * 0.5, -g.drawH + g.pivotOff);
-            ctx.scale(g.drawW / 224, g.drawH / 278);
-            ctx.globalAlpha = lidAmt;
-            for (const eye of DAFEIYU_EYES) {
-              ctx.save();
-              // 遮罩比开眼轮廓放大 15%：blink 图里的闭眼睫毛比 idle 的眼球略大，
-              // 只按原轮廓裁会留下半截旧睫毛，看起来像「双睫毛」。
-              const grown = eye.pts.map(
-                ([px, py]) =>
-                  [eye.ix + (px - eye.ix) * 1.15, eye.iy + (py - eye.iy) * 1.15] as const,
-              );
-              this.traceClosedSpline(ctx, grown);
-              ctx.clip();
-              ctx.drawImage(blinkImg, 0, 0, 224, 278);
-              ctx.restore();
-            }
-            ctx.restore();
-          }
-        }
       }
 
       // Soft natural watercolor cheek blush strictly BELOW her eyes
