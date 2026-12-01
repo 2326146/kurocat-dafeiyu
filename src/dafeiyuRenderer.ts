@@ -68,6 +68,39 @@ interface EmoParticle {
  * calm hysteresis-locked typing-speed cheek blush, 3-limb simultaneous mouse+keyboard+tail
  * support, and adorable hands-covering-eyes password privacy mode.
  */
+/** 两只眼睛在 224×278 立绘坐标系里的精确轮廓，眨眼覆盖和 Live2D 眼动共用 */
+const DAFEIYU_EYES: ReadonlyArray<{
+  side: -1 | 1;
+  ix: number;
+  iy: number;
+  irx: number;
+  iry: number;
+  pts: ReadonlyArray<readonly [number, number]>;
+}> = [
+  {
+    side: -1,
+    ix: 84.5,
+    iy: 137.4,
+    irx: 9.7,
+    iry: 10.2,
+    pts: [
+      [69.8, 132.8], [76.0, 128.0], [85.0, 127.4], [93.5, 129.4], [97.2, 134.5],
+      [95.5, 143.5], [89.0, 147.2], [80.0, 147.2], [72.5, 143.8], [69.8, 138.0],
+    ],
+  },
+  {
+    side: 1,
+    ix: 133.5,
+    iy: 137.2,
+    irx: 9.8,
+    iry: 10.2,
+    pts: [
+      [120.8, 134.5], [124.5, 129.2], [133.5, 127.2], [142.5, 128.0], [148.2, 132.8],
+      [148.2, 138.0], [145.5, 143.8], [138.0, 147.2], [129.0, 147.2], [122.5, 143.5],
+    ],
+  },
+];
+
 export class DaFeiYuRenderer {
   private sprites: Record<'idle' | 'blink' | 'shy' | 'happy' | 'angry', HTMLImageElement>;
   /** 开心表情的滞回状态：避免 energy 在阈值附近逐帧横跳造成闪烁 */
@@ -89,6 +122,8 @@ export class DaFeiYuRenderer {
   private moodChangedAt = -10000;
   private nextBlinkAt = performance.now() + 3600 + Math.random() * 2600;
   private blinkUntil = 0;
+  /** 本次眨眼的开始时刻，用来算闭合包络 */
+  private blinkStart = 0;
 
   // ---- 急眼（rage）：独立的 0.8s 极短窗，与上面 2.8s 的腮红情绪完全解耦 ----
   private rageKeyTimes: number[] = [];
@@ -445,6 +480,7 @@ export class DaFeiYuRenderer {
         this.nextBlinkAt = now + 600;
       } else {
         this.blinkUntil = now + 135;
+        this.blinkStart = now;
         this.nextBlinkAt = now + 4500 + Math.random() * 2700;
       }
     }
@@ -728,53 +764,7 @@ export class DaFeiYuRenderer {
     const alpha = Math.min(1, gazeMag / 0.55);
     if (alpha <= 0.02) return;
 
-    const eyes: Array<{
-      side: -1 | 1;
-      ix: number;
-      iy: number;
-      irx: number;
-      iry: number;
-      pts: ReadonlyArray<readonly [number, number]>;
-    }> = [
-      {
-        side: -1,
-        ix: 84.5,
-        iy: 137.4,
-        irx: 9.7,
-        iry: 10.2,
-        pts: [
-          [69.8, 132.8],
-          [76.0, 128.0],
-          [85.0, 127.4],
-          [93.5, 129.4],
-          [97.2, 134.5],
-          [95.5, 143.5],
-          [89.0, 147.2],
-          [80.0, 147.2],
-          [72.5, 143.8],
-          [69.8, 138.0],
-        ],
-      },
-      {
-        side: 1,
-        ix: 133.5,
-        iy: 137.2,
-        irx: 9.8,
-        iry: 10.2,
-        pts: [
-          [120.8, 134.5],
-          [124.5, 129.2],
-          [133.5, 127.2],
-          [142.5, 128.0],
-          [148.2, 132.8],
-          [148.2, 138.0],
-          [145.5, 143.8],
-          [138.0, 147.2],
-          [129.0, 147.2],
-          [122.5, 143.5],
-        ],
-      },
-    ];
+    const eyes = DAFEIYU_EYES;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -915,6 +905,38 @@ export class DaFeiYuRenderer {
         ctx.scale(g.drawW / 224, g.drawH / 278);
         this.renderLiveEyes(ctx, this.eyeGazeX, this.eyeGazeY, this.sprites.idle);
         ctx.restore();
+      }
+
+      // 眨眼：身体保持 idle，只在两只眼睛的轮廓里叠上 blink 图的闭眼部分。
+      // 这样只有眼皮在动，脸的其余部分（腮红、嘴角、明暗）完全不变。
+      if (isBlinking && exprKey === 'idle') {
+        const blinkImg = this.sprites.blink;
+        if (blinkImg && blinkImg.complete && blinkImg.naturalWidth > 0) {
+          const span = Math.max(1, this.blinkUntil - this.blinkStart);
+          const t = Math.min(1, Math.max(0, (now - this.blinkStart) / span));
+          // 0 → 1 → 0 的闭合包络，避免硬切
+          const lidAmt = Math.sin(Math.PI * t);
+          if (lidAmt > 0.02) {
+            ctx.save();
+            ctx.translate(-g.drawW * 0.5, -g.drawH + g.pivotOff);
+            ctx.scale(g.drawW / 224, g.drawH / 278);
+            ctx.globalAlpha = lidAmt;
+            for (const eye of DAFEIYU_EYES) {
+              ctx.save();
+              // 遮罩比开眼轮廓放大 15%：blink 图里的闭眼睫毛比 idle 的眼球略大，
+              // 只按原轮廓裁会留下半截旧睫毛，看起来像「双睫毛」。
+              const grown = eye.pts.map(
+                ([px, py]) =>
+                  [eye.ix + (px - eye.ix) * 1.15, eye.iy + (py - eye.iy) * 1.15] as const,
+              );
+              this.traceClosedSpline(ctx, grown);
+              ctx.clip();
+              ctx.drawImage(blinkImg, 0, 0, 224, 278);
+              ctx.restore();
+            }
+            ctx.restore();
+          }
+        }
       }
 
       // Soft natural watercolor cheek blush strictly BELOW her eyes
