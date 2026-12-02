@@ -630,7 +630,16 @@ export class KuroCatEngine {
     }
   }
 
+  /** 收起铜章（切角色、进隐私模式、关第三只手时调用） */
+  private resetClaudeStamp(): void {
+    this.stampActive = false;
+    this.stampSpec = null;
+    this.stampReleasedAt = 0;
+    this.stampHeldVk = null;
+  }
+
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
+    this.resetClaudeStamp();
     if (breedId === 'dafeiyu' || breedId === 'claude') {
       this.catBreed = breedId as CatBreed;
       this.customSkin = null;
