@@ -16,6 +16,18 @@ export const LOGICAL_H = 440;
 export type CatBreed = 'black' | 'ragdoll' | 'dafeiyu' | 'claude';
 
 import { SKIN_CLAUDE, SKIN_DAFEIYU } from './dafeiyuRenderer';
+import claudeStampUrl from './assets/claude/stamp.png';
+
+/** Claude 的第三只手：浮空小铜章 */
+const claudeStampImg = new Image();
+claudeStampImg.src = claudeStampUrl;
+
+/** 铜章贴图的有效尺寸与接触锚点（见素材包说明） */
+const STAMP_IMG_W = 96;
+const STAMP_IMG_H = 128;
+const STAMP_ANCHOR_X = 48;
+const STAMP_ANCHOR_Y = 124;
+const STAMP_SOLE_W = 91;
 
 /** 人形角色：共用布局、身体弹簧、双手、键盘鼠标那套渲染 */
 export function isHumanoidBreed(breed: string | null | undefined): boolean {
@@ -255,6 +267,13 @@ export class KuroCatEngine {
   private renderScale = 1.0;
   private embedded = false;
   private dafeiyu = new DaFeiYuRenderer();
+
+  /** 铜章状态：第三只手命中时由 Claude 使用 */
+  private stampActive = false;
+  private stampSpec: KeySpec | null = null;
+  private stampShownAt = 0;
+  private stampReleasedAt = 0;
+  private stampHeldVk: number | null = null;
   private catTail = {
     heldVks: new Set<number>(),
     targetX: 320,
@@ -1170,8 +1189,15 @@ export class KuroCatEngine {
         this.shouldUseTailForKey(spec, rawKeyPt, dafeiyuMouseBusy, prevAnyKeyAt, now);
       // Claude 没有鲸尾：第三只手的情形暂时交给双手接（铜章是下一步的实现）。
       // 否则会命中「键帽亮了，两只手都没动」。
-      const skinHasTail = this.catBreed === 'dafeiyu';
-      const tailForSkin = dafeiyuUseTail && skinHasTail;
+      // 大肥鱼用鲸尾拍键；Claude 没有尾巴，改成落下一枚小铜章（两只手各自留在原处）。
+      const tailForSkin = dafeiyuUseTail;
+      if (this.catBreed === 'claude' && dafeiyuUseTail) {
+        this.stampActive = true;
+        this.stampSpec = spec;
+        this.stampShownAt = now;
+        this.stampReleasedAt = 0;
+        this.stampHeldVk = vk;
+      }
       const pt = tailForSkin ? this.getTailTargetPoint(spec) : rawKeyPt;
       this.dafeiyu.onKeyDown(vk, pt, dafeiyuLayout, repeat, tailForSkin);
       if (this.showKeyBubbles) {
@@ -1320,6 +1346,10 @@ export class KuroCatEngine {
   }
 
   public onKeyUp(vk: number): void {
+    if (this.catBreed === 'claude' && this.stampHeldVk === vk) {
+      this.stampHeldVk = null;
+      this.stampReleasedAt = performance.now();
+    }
     this.dafeiyu.onKeyUp(vk);
     this.heldKeys.delete(vk);
     if (this.catTail.heldVks.has(vk)) {
@@ -1607,6 +1637,57 @@ export class KuroCatEngine {
       x: this.kbCenterX + px * cos - py * sin,
       y: this.kbCenterY + px * sin + py * cos,
     };
+  }
+
+  /**
+   * 绘制 Claude 的浮空小铜章。
+   * 命中第三只手时：目标键上方 13 单位显现，倾斜 -11°，55ms 落到键面并回正；
+   * 松键后弹起 8 单位、转 +6°、100ms 内淡出。
+   */
+  private drawClaudeStamp(ctx: CanvasRenderingContext2D, now: number): void {
+    if (this.catBreed !== 'claude' || !this.stampActive) return;
+    const spec = this.stampSpec;
+    if (!spec || !claudeStampImg.complete || claudeStampImg.naturalWidth === 0) return;
+
+    const pt = this.getKeyWorldCenter(spec);
+
+    // 落章：ease-out 从上方落下来
+    const appearT = Math.min(1, (now - this.stampShownAt) / 55);
+    const ease = 1 - Math.pow(1 - appearT, 3);
+    let yOff = -13 * (1 - ease);
+    let rotDeg = -11 * (1 - ease);
+    let alpha = 1;
+
+    // 回弹：弹起 + 转正 + 淡出
+    if (this.stampReleasedAt > 0) {
+      const t = Math.min(1, (now - this.stampReleasedAt) / 100);
+      yOff -= 8 * t;
+      rotDeg = 6 * t;
+      alpha = 1 - t;
+      if (t >= 1) {
+        this.stampActive = false;
+        this.stampReleasedAt = 0;
+        this.stampSpec = null;
+        return;
+      }
+    }
+
+    const layout = getKeyboardLayout(this.keyboardLayout);
+    const keyPitch = this.kbWidth / layout.totalUnits;
+    const s = (keyPitch * 0.94) / STAMP_SOLE_W;
+
+    ctx.save();
+    ctx.translate(pt.x, pt.y + yOff);
+    ctx.rotate((rotDeg * Math.PI) / 180);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(
+      claudeStampImg,
+      -STAMP_ANCHOR_X * s,
+      -STAMP_ANCHOR_Y * s,
+      STAMP_IMG_W * s,
+      STAMP_IMG_H * s,
+    );
+    ctx.restore();
   }
 
   private getKeyWorldCenter(spec: KeySpec): Vec2 {
@@ -2283,6 +2364,7 @@ export class KuroCatEngine {
       this.dafeiyu.renderBody(ctx, now, layout);
       this.drawMiniMouse(ctx);
       this.drawKeyboard(ctx);
+      this.drawClaudeStamp(ctx, now);
       this.dafeiyu.renderForeground(ctx, this.lastDt, now, layout);
       if (this.showKeyBubbles && !this.privacyMode) {
         this.drawKeyBubbles(ctx);
