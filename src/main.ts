@@ -6,8 +6,7 @@ import {
   DEFAULT_TAIL_KEY_IDS,
   KuroCatEngine,
   type KeyboardOrientation,
-  type TailKeyMode,
-} from './catEngine';
+  type TailKeyMode, isHumanoidBreed } from './catEngine';
 import { catAudio } from './audio';
 import { DEFAULT_BUILTIN_CATS, type CatSkinConfig } from './catSkins';
 import {
@@ -188,7 +187,7 @@ let privacyActive = false;
 let gameActive = false;
 
 function shouldWearHeadphonesNow(): boolean {
-  if (settings.catBreed === 'dafeiyu') return false;
+  if (isHumanoidBreed(settings.catBreed)) return false;
   const hm: HeadphoneMode =
     settings.headphoneMode === 'auto' || settings.headphoneMode === 'on'
       ? settings.headphoneMode
@@ -201,7 +200,7 @@ function shouldWearHeadphonesNow(): boolean {
 function wants3DNow(): boolean {
   return (
     settings.renderMode !== '2d' &&
-    settings.catBreed !== 'dafeiyu' &&
+    !isHumanoidBreed(settings.catBreed) &&
     !tailPickerOpen &&
     !isWin7Ulw &&
     !webgl3dUnavailable
@@ -379,7 +378,7 @@ function syncMenuUI(): void {
   });
   const collarRowEl = document.getElementById('collar-row');
   if (collarRowEl) {
-    collarRowEl.classList.toggle('hidden', renderMode === '2d' || settings.catBreed === 'dafeiyu');
+    collarRowEl.classList.toggle('hidden', renderMode === '2d' || isHumanoidBreed(settings.catBreed));
   }
 
   const headphoneMode: HeadphoneMode =
@@ -391,7 +390,7 @@ function syncMenuUI(): void {
   });
   const headphoneRowEl = document.getElementById('headphone-row');
   if (headphoneRowEl) {
-    headphoneRowEl.classList.toggle('hidden', settings.catBreed === 'dafeiyu');
+    headphoneRowEl.classList.toggle('hidden', isHumanoidBreed(settings.catBreed));
   }
 
   const headerEl = document.getElementById('menu-header');

@@ -5,6 +5,11 @@ import blinkUrl from './assets/dafeiyu/notail_blink_soft.png';
 import shyUrl from './assets/dafeiyu/notail_shy.png';
 import happyUrl from './assets/dafeiyu/notail_happy2.png';
 import angryUrl from './assets/dafeiyu/notail_angry.png';
+import claudeIdleUrl from './assets/claude/idle.png';
+import claudeBlinkUrl from './assets/claude/blink.png';
+import claudeShyUrl from './assets/claude/shy.png';
+import claudeHappyUrl from './assets/claude/happy.png';
+import claudeAngryUrl from './assets/claude/angry.png';
 
 export interface DaFeiYuLayout {
   logicalW: number;
@@ -103,8 +108,64 @@ const DAFEIYU_EYES: ReadonlyArray<{
   },
 ];
 
+/** 人形角色可替换的部分：同一套动作逻辑，不同贴图与配件。 */
+export type SkinSpriteKey = 'idle' | 'blink' | 'shy' | 'happy' | 'angry';
+
+export interface HumanoidSkin {
+  id: 'dafeiyu' | 'claude';
+  urls: Record<SkinSpriteKey, string>;
+  /** 是否有鲸尾。Claude 没有，第三只手改由小铜章执行 */
+  hasTail: boolean;
+  /** 是否画程序化耳机 */
+  hasHeadphones: boolean;
+  /** 是否用程序化 Live2D 眼动（Claude 的眼睛已画进贴图） */
+  useLiveEyes: boolean;
+  /** 聊天气泡锚点（224×278 立绘空间） */
+  chatAnchor: { x: number; y: number };
+  /** 袖子与手的配色 */
+  sleeve: {
+    top: string;
+    mid: string;
+    bottom: string;
+    outline: string;
+    paw: string;
+    pawOutline: string;
+  };
+}
+
+export const SKIN_DAFEIYU: HumanoidSkin = {
+  id: 'dafeiyu',
+  urls: { idle: idleUrl, blink: blinkUrl, shy: shyUrl, happy: happyUrl, angry: angryUrl },
+  hasTail: true,
+  hasHeadphones: true,
+  useLiveEyes: true,
+  chatAnchor: { x: 198, y: 90 },
+  sleeve: {
+    top: '#1f223b', mid: '#272b4b', bottom: '#31365e',
+    outline: '#181a2e', paw: '#fde7df', pawOutline: '#3d2c35',
+  },
+};
+
+export const SKIN_CLAUDE: HumanoidSkin = {
+  id: 'claude',
+  urls: {
+    idle: claudeIdleUrl, blink: claudeBlinkUrl, shy: claudeShyUrl,
+    happy: claudeHappyUrl, angry: claudeAngryUrl,
+  },
+  hasTail: false,
+  hasHeadphones: false,
+  useLiveEyes: false,
+  chatAnchor: { x: 198, y: 90 },
+  sleeve: {
+    top: '#f8ecd7', mid: '#f2e0c8', bottom: '#d9bea2',
+    outline: '#735947', paw: '#fcf1de', pawOutline: '#826550',
+  },
+};
+
 export class DaFeiYuRenderer {
   private sprites: Record<'idle' | 'blink' | 'shy' | 'happy' | 'angry', HTMLImageElement>;
+  /** 当前皮肤：决定贴图、配件开关与袖子配色 */
+  private skin: HumanoidSkin = SKIN_DAFEIYU;
   /** 开心表情的滞回状态：避免 energy 在阈值附近逐帧横跳造成闪烁 */
   private happyLatch = false;
 
@@ -203,6 +264,36 @@ export class DaFeiYuRenderer {
       happy: mk(happyUrl),
       angry: mk(angryUrl),
     };
+    this.loadSkinSprites(SKIN_DAFEIYU);
+  }
+
+  private loadSkinSprites(skin: HumanoidSkin): void {
+    const mk = (src: string): HTMLImageElement => {
+      const img = new Image();
+      img.src = src;
+      return img;
+    };
+    this.sprites = {
+      idle: mk(skin.urls.idle),
+      blink: mk(skin.urls.blink),
+      shy: mk(skin.urls.shy),
+      happy: mk(skin.urls.happy),
+      angry: mk(skin.urls.angry),
+    };
+  }
+
+  /** 切换人形皮肤，并清掉与旧皮肤绑定的缓存 */
+  public setHumanoidSkin(skin: HumanoidSkin): void {
+    if (this.skin.id === skin.id) return;
+    this.skin = skin;
+    this.loadSkinSprites(skin);
+    this.hairBangsCanvas = null;
+    this.hairBangsAttempted = false;
+    this.headphoneLayer = null;
+  }
+
+  public getSkinId(): 'dafeiyu' | 'claude' {
+    return this.skin.id;
   }
 
   public onPrivacyModeChanged(active: boolean): void {
@@ -762,6 +853,7 @@ export class DaFeiYuRenderer {
     gazeY: number,
     idleImg: HTMLImageElement,
   ): void {
+    if (!this.skin.useLiveEyes) return;
     const gazeMag = Math.hypot(gazeX, gazeY);
     const alpha = Math.min(1, gazeMag / 0.55);
     if (alpha <= 0.02) return;
@@ -1111,7 +1203,8 @@ export class DaFeiYuRenderer {
    * 已计入头部平移、转角与呼吸起伏 —— 气泡因此会跟着她晃动。
    */
   public getChatAnchorLogical(now: number, layout: DaFeiYuLayout): { x: number; y: number } {
-    return this.computeGeom(now, layout).spritePointToWorld(198 / 224, 90 / 278);
+    const a = this.skin.chatAnchor;
+    return this.computeGeom(now, layout).spritePointToWorld(a.x / 224, a.y / 278);
   }
 
   private spawnEmo(now: number, kind: 'rage' | 'note', x: number, y: number): void {
@@ -1254,6 +1347,7 @@ export class DaFeiYuRenderer {
   }
 
   private drawHeadphone(ctx: CanvasRenderingContext2D, _now: number, alpha: number): void {
+    if (!this.skin.hasHeadphones) return;
     if (alpha <= 0) return;
     this.headphoneLayer ??= this.createHeadphoneLayer();
     ctx.save();
@@ -1344,6 +1438,7 @@ export class DaFeiYuRenderer {
     logicalW: number,
     layer: 'back' | 'front',
   ): void {
+    if (!this.skin.hasTail) return;
     const idleCtrlX = rootX + 52;
     const idleCtrlY = rootY - 6;
     // Smoothly wrap around the right hip and sweep over the keyboard deck when slapping far-left keys
@@ -1534,9 +1629,9 @@ export class DaFeiYuRenderer {
 
     ctx.save();
     const grad = ctx.createLinearGradient(sx, sy, wx, wy);
-    grad.addColorStop(0, '#1f223b');
-    grad.addColorStop(0.65, '#272b4b');
-    grad.addColorStop(1, '#31365e');
+    grad.addColorStop(0, `${this.skin.sleeve.top}`);
+    grad.addColorStop(0.65, `${this.skin.sleeve.mid}`);
+    grad.addColorStop(1, `${this.skin.sleeve.bottom}`);
 
     ctx.beginPath();
     ctx.moveTo(sx + nx * rSh, sy + ny * rSh);
@@ -1551,7 +1646,7 @@ export class DaFeiYuRenderer {
     ctx.arc(sx, sy, rSh, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = '#181a2e';
+    ctx.strokeStyle = `${this.skin.sleeve.outline}`;
     ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1598,8 +1693,8 @@ export class DaFeiYuRenderer {
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(ang);
-    ctx.fillStyle = '#fde7df';
-    ctx.strokeStyle = '#3d2c35';
+    ctx.fillStyle = `${this.skin.sleeve.paw}`;
+    ctx.strokeStyle = `${this.skin.sleeve.pawOutline}`;
     ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.ellipse(0, 0, 8.4 * (1 + squash * 0.14), 8.2 * (1 - squash * 0.10), 0, 0, Math.PI * 2);

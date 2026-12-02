@@ -13,7 +13,14 @@ import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
 
 export const LOGICAL_W = 420;
 export const LOGICAL_H = 440;
-export type CatBreed = 'black' | 'ragdoll' | 'dafeiyu';
+export type CatBreed = 'black' | 'ragdoll' | 'dafeiyu' | 'claude';
+
+import { SKIN_CLAUDE, SKIN_DAFEIYU } from './dafeiyuRenderer';
+
+/** 人形角色：共用布局、身体弹簧、双手、键盘鼠标那套渲染 */
+export function isHumanoidBreed(breed: string | null | undefined): boolean {
+  return breed === 'dafeiyu' || breed === 'claude';
+}
 export type KeyboardOrientation = 'cat' | 'viewer';
 export type TailKeyMode = 'smart' | 'custom' | 'edge' | 'off';
 
@@ -292,7 +299,7 @@ export class KuroCatEngine {
   public onPrivacyTyping(): void {
     this.privacyTypingAt = performance.now();
     this.wakeRendering(this.privacyTypingAt);
-    if (this.catBreed === 'dafeiyu') {
+    if (isHumanoidBreed(this.catBreed)) {
       this.dafeiyu.onPrivacyTyping();
     }
   }
@@ -435,7 +442,7 @@ export class KuroCatEngine {
    * 链路：渲染器给出场景逻辑坐标 → 引擎视口变换 → canvas 像素 → 浏览器客户端坐标。
    */
   public getChatAnchorClientPoint(): { x: number; y: number } | null {
-    if (this.catBreed !== 'dafeiyu') return null;
+    if (!isHumanoidBreed(this.catBreed)) return null;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return null;
     const now = performance.now();
@@ -543,7 +550,7 @@ export class KuroCatEngine {
     let leftHeld = 0;
     let rightHeld = 0;
     let rightBusy = false;
-    if (this.catBreed === 'dafeiyu') {
+    if (isHumanoidBreed(this.catBreed)) {
       const busy = this.dafeiyu.getHandBusyState(now);
       leftHeld = busy.leftHeld;
       rightHeld = busy.rightHeld;
@@ -574,7 +581,7 @@ export class KuroCatEngine {
   }
 
   private syncLayoutPositions(): void {
-    const isBigFish = this.catBreed === 'dafeiyu';
+    const isBigFish = isHumanoidBreed(this.catBreed);
     if (this.keyboardLayout === '108') {
       this.logicalW = 540;
       this.logicalH = 456;
@@ -605,10 +612,11 @@ export class KuroCatEngine {
   }
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
-    if (breedId === 'dafeiyu') {
-      this.catBreed = 'dafeiyu';
+    if (breedId === 'dafeiyu' || breedId === 'claude') {
+      this.catBreed = breedId as CatBreed;
       this.customSkin = null;
       catAudio.setPurrIntensity(0);
+      this.dafeiyu.setHumanoidSkin(breedId === 'claude' ? SKIN_CLAUDE : SKIN_DAFEIYU);
     } else if ((breedId === 'black' || breedId === 'ragdoll') && (!skin || skin.builtin)) {
       this.catBreed = breedId;
       this.customSkin = null;
@@ -979,7 +987,7 @@ export class KuroCatEngine {
   }
 
   private pokeAnnoy(amount: number, now: number): void {
-    if (this.catBreed === 'dafeiyu' || this.privacyMode) return;
+    if (isHumanoidBreed(this.catBreed) || this.privacyMode) return;
     this.annoy = Math.max(0, Math.min(1, this.annoy + amount));
     this.lastPokeAt = now;
   }
@@ -997,7 +1005,7 @@ export class KuroCatEngine {
   }
 
   private recordPointerSpeed(nx: number, ny: number, now: number): void {
-    if (this.catBreed === 'dafeiyu' || this.privacyMode) return;
+    if (isHumanoidBreed(this.catBreed) || this.privacyMode) return;
     const gapMs = now - this.lastPointerSampleAt;
     if (
       this.lastPointerSampleX !== null &&
@@ -1151,7 +1159,7 @@ export class KuroCatEngine {
     const rawKeyPt = this.getKeyWorldCenter(spec);
     const useTail = this.shouldUseTailForKey(spec, rawKeyPt, activelyMousing, prevAnyKeyAt, now);
 
-    if (this.catBreed === 'dafeiyu') {
+    if (isHumanoidBreed(this.catBreed)) {
       const dafeiyuLayout = this.buildDaFeiYuLayout();
       const dafeiyuMouseBusy =
         dafeiyuLayout.mouseLeft ||
@@ -1160,8 +1168,12 @@ export class KuroCatEngine {
       const dafeiyuUseTail =
         useTail ||
         this.shouldUseTailForKey(spec, rawKeyPt, dafeiyuMouseBusy, prevAnyKeyAt, now);
-      const pt = dafeiyuUseTail ? this.getTailTargetPoint(spec) : rawKeyPt;
-      this.dafeiyu.onKeyDown(vk, pt, dafeiyuLayout, repeat, dafeiyuUseTail);
+      // Claude 没有鲸尾：第三只手的情形暂时交给双手接（铜章是下一步的实现）。
+      // 否则会命中「键帽亮了，两只手都没动」。
+      const skinHasTail = this.catBreed === 'dafeiyu';
+      const tailForSkin = dafeiyuUseTail && skinHasTail;
+      const pt = tailForSkin ? this.getTailTargetPoint(spec) : rawKeyPt;
+      this.dafeiyu.onKeyDown(vk, pt, dafeiyuLayout, repeat, tailForSkin);
       if (this.showKeyBubbles) {
         const label = formatBubbleForVk(vk, spec);
         if (label) {
@@ -1359,8 +1371,8 @@ export class KuroCatEngine {
     if (!this.embedded) {
       this.recordPointerSpeed(nx, ny, now);
     }
-    this.mouseTargetOffsetX = (nx - 0.5) * (this.catBreed === 'dafeiyu' ? 14 : 20);
-    this.mouseTargetOffsetY = (ny - 0.5) * (this.catBreed === 'dafeiyu' ? 11 : 18);
+    this.mouseTargetOffsetX = (nx - 0.5) * (isHumanoidBreed(this.catBreed) ? 14 : 20);
+    this.mouseTargetOffsetY = (ny - 0.5) * (isHumanoidBreed(this.catBreed) ? 11 : 18);
     this.lastMouseMoveAt = now;
 
     this.leftPaw.mode = 'mouse';
@@ -1370,14 +1382,14 @@ export class KuroCatEngine {
   private getMouseButtonColors(): { left: string; right: string; middle: string } {
     const primary = this.customSkin
       ? this.customSkin.accentColor
-      : this.catBreed === 'dafeiyu'
+      : isHumanoidBreed(this.catBreed)
         ? '#5cc8ff'
         : this.catBreed === 'ragdoll'
           ? '#7ac7ff'
           : '#d4f044';
     const scroll = this.customSkin
       ? this.customSkin.accentSideColor
-      : this.catBreed === 'dafeiyu'
+      : isHumanoidBreed(this.catBreed)
         ? '#2563eb'
         : this.catBreed === 'ragdoll'
           ? '#4690d8'
@@ -1755,7 +1767,7 @@ export class KuroCatEngine {
       now - this.lastAnyKeyAt < 650 ||
       this.heldKeys.size > 0 ||
       this.catTail.heldVks.size > 0;
-    const isCatMode = this.catBreed !== 'dafeiyu';
+    const isCatMode = !isHumanoidBreed(this.catBreed);
 
     // 1) Alive cat emotional states: sleep (loaf + Zzz), curious (laser-pointer eyes), annoy -> cross (airplane ears + tail desk-thump), idle fidgets!
     const sleepAfterMs = this.embedded ? 18_000 : 28_000;
@@ -1937,7 +1949,7 @@ export class KuroCatEngine {
     const wantPrivacy = this.privacyMode ? 1 : 0;
     this.privacyClose += (wantPrivacy - this.privacyClose) * (1 - Math.exp(-14 * dt));
     catAudio.setPurrIntensity(
-      this.catBreed !== 'dafeiyu' && !this.privacyMode && this.squintAmount > 0.25 ? this.squintAmount : 0,
+      !isHumanoidBreed(this.catBreed) && !this.privacyMode && this.squintAmount > 0.25 ? this.squintAmount : 0,
     );
 
     // Dynamic ear spring (5.2Hz, damping 0.36): perks up when curious/excited, flattens into airplane ears when cross!
@@ -1950,7 +1962,7 @@ export class KuroCatEngine {
       : 0;
     this.earPerkSpring.step(earTarget, dt);
 
-    if (this.catBreed === 'dafeiyu') {
+    if (isHumanoidBreed(this.catBreed)) {
       this.dafeiyu.update(dt, now, this.buildDaFeiYuLayout());
     } else {
       // Update plush cat tail key-patting physics for keys near the tail
@@ -2265,7 +2277,7 @@ export class KuroCatEngine {
     const breath = Math.sin(this.elapsed * breathFreq) * (1.0 + this.sleepAmount * 0.65);
     const purrShift = this.squintAmount > 0.4 ? Math.sin(this.elapsed * 22) * 0.45 * this.squintAmount : 0;
 
-    if (this.catBreed === 'dafeiyu') {
+    if (isHumanoidBreed(this.catBreed)) {
       const now = performance.now();
       const layout = this.buildDaFeiYuLayout();
       this.dafeiyu.renderBody(ctx, now, layout);
@@ -3648,14 +3660,14 @@ export class KuroCatEngine {
       if (press > 0.14) {
         topColor = this.customSkin
           ? this.customSkin.accentColor
-          : this.catBreed === 'dafeiyu'
+          : isHumanoidBreed(this.catBreed)
             ? '#5cc8ff'
             : this.catBreed === 'ragdoll'
               ? '#7ac7ff'
               : '#d2f244';
         sideColor = this.customSkin
           ? this.customSkin.accentSideColor
-          : this.catBreed === 'dafeiyu'
+          : isHumanoidBreed(this.catBreed)
             ? '#2563eb'
             : this.catBreed === 'ragdoll'
               ? '#4690d8'
@@ -3734,9 +3746,9 @@ export class KuroCatEngine {
     };
 
     const pickerAccentTop =
-      this.catBreed === 'dafeiyu' ? '#5cc8ff' : this.catBreed === 'ragdoll' ? '#7ac7ff' : '#c8f538';
+      isHumanoidBreed(this.catBreed) ? '#5cc8ff' : this.catBreed === 'ragdoll' ? '#7ac7ff' : '#c8f538';
     const pickerAccentSide =
-      this.catBreed === 'dafeiyu' ? '#2563eb' : this.catBreed === 'ragdoll' ? '#4690d8' : '#8cb014';
+      isHumanoidBreed(this.catBreed) ? '#2563eb' : this.catBreed === 'ragdoll' ? '#4690d8' : '#8cb014';
 
     if (!this.tailPickerActive) {
       // Cache the entire static keyboard (chassis + Gaussian shadowBlur + all 65/108 unpressed keycaps & legends)
@@ -3843,7 +3855,7 @@ export class KuroCatEngine {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       const dots = performance.now() - this.privacyTypingAt < 350 ? ' • • •' : '';
-      const label = this.catBreed === 'dafeiyu' ? '🔒 非礼勿视 · 已隐藏按键' : '🔒 密码输入中 · 已隐藏按键';
+      const label = isHumanoidBreed(this.catBreed) ? '🔒 非礼勿视 · 已隐藏按键' : '🔒 密码输入中 · 已隐藏按键';
       ctx.fillText(label + dots, 0, 0);
       ctx.restore();
     }

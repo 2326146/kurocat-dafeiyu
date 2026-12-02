@@ -217,4 +217,14 @@ export const DEFAULT_BUILTIN_CATS: CatSkinConfig[] = [
     accentColor: '#5cc8ff',
     accentSideColor: '#2563eb',
   },
+  {
+    id: 'claude',
+    name: '克劳德',
+    emoji: '🧡',
+    builtin: true,
+    furColor: '#e8874a',
+    eyeColorTop: '#b8862c',
+    accentColor: '#f8ecd7',
+    accentSideColor: '#b88166',
+  },
 ];
