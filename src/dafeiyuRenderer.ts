@@ -10,6 +10,10 @@ import claudeBlinkUrl from './assets/claude/blink.png';
 import claudeShyUrl from './assets/claude/shy.png';
 import claudeHappyUrl from './assets/claude/happy.png';
 import claudeAngryUrl from './assets/claude/angry.png';
+import eyeLeftSocketUrl from './assets/dafeiyu/eyes/left-socket.png';
+import eyeLeftIrisUrl from './assets/dafeiyu/eyes/left-iris.png';
+import eyeRightSocketUrl from './assets/dafeiyu/eyes/right-socket.png';
+import eyeRightIrisUrl from './assets/dafeiyu/eyes/right-iris.png';
 
 export interface DaFeiYuLayout {
   logicalW: number;
@@ -183,6 +187,18 @@ export class DaFeiYuRenderer {
   private sprites: Record<'idle' | 'blink' | 'shy' | 'happy' | 'angry', HTMLImageElement>;
   /** 当前皮肤：决定贴图、配件开关与袖子配色 */
   private skin: HumanoidSkin = SKIN_DAFEIYU;
+
+  /** 大肥鱼新版眼动图层：固定眼白 + 可移动虹膜，按交付说明的坐标合成 */
+  private eyeLayers: Array<{
+    socket: HTMLImageElement;
+    iris: HTMLImageElement;
+    scratch: HTMLCanvasElement;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }> | null = null;
+  private eyeLayersReady = false;
   /** 开心表情的滞回状态：避免 energy 在阈值附近逐帧横跳造成闪烁 */
   private happyLatch = false;
 
@@ -864,6 +880,35 @@ export class DaFeiYuRenderer {
    * Draws Live2D-style moving sapphire eyes in native 224x278 sprite space when looking toward mouse/keyboard.
    * Smoothly crossfades to 100% original untouched sprite pixels when looking straight ahead at rest.
    */
+  /** 预建左右眼白 + 虹膜的临时画布（各一次） */
+  private ensureEyeLayers(): typeof this.eyeLayers {
+    if (this.eyeLayersReady) return this.eyeLayers;
+    const mk = (src: string): HTMLImageElement => {
+      const img = new Image();
+      img.src = src;
+      return img;
+    };
+    const socketL = mk(eyeLeftSocketUrl);
+    const irisL = mk(eyeLeftIrisUrl);
+    const socketR = mk(eyeRightSocketUrl);
+    const irisR = mk(eyeRightIrisUrl);
+    if (![socketL, irisL, socketR, irisR].every((i) => i.complete && i.naturalWidth > 0)) {
+      return null; // 还没解码完，下一帧再试
+    }
+    const makeScratch = (img: HTMLImageElement): HTMLCanvasElement => {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      return c;
+    };
+    this.eyeLayers = [
+      { socket: socketL, iris: irisL, scratch: makeScratch(socketL), x: 65, y: 120, width: 38, height: 32 },
+      { socket: socketR, iris: irisR, scratch: makeScratch(socketR), x: 115, y: 119, width: 39, height: 33 },
+    ];
+    this.eyeLayersReady = true;
+    return this.eyeLayers;
+  }
+
   private renderLiveEyes(
     ctx: CanvasRenderingContext2D,
     gazeX: number,
@@ -871,6 +916,35 @@ export class DaFeiYuRenderer {
     idleImg: HTMLImageElement,
   ): void {
     if (!this.skin.useLiveEyes) return;
+
+    // 大肥鱼改用交付的眼动图层：固定眼白 + 移动虹膜，保留原画质感。
+    // Claude 的五官已画进贴图，useLiveEyes 为 false，走不到这里。
+    if (this.skin.id === 'dafeiyu') {
+      const layers = this.ensureEyeLayers();
+      if (layers) {
+        const dx = gazeX * 0.6;
+        const dy = gazeY * 0.5;
+        const blend = Math.min(1, Math.hypot(dx, dy) / 0.6);
+        if (blend > 0.005) {
+          ctx.save();
+          ctx.globalAlpha *= blend;
+          for (const eye of layers) {
+            const local = eye.scratch.getContext('2d');
+            if (!local) continue;
+            local.globalCompositeOperation = 'source-over';
+            local.clearRect(0, 0, eye.scratch.width, eye.scratch.height);
+            local.drawImage(eye.socket, 0, 0);
+            local.globalCompositeOperation = 'source-atop';
+            local.drawImage(eye.iris, dx * 4, dy * 4);
+            ctx.drawImage(eye.scratch, eye.x, eye.y, eye.width, eye.height);
+          }
+          ctx.restore();
+        }
+        // 跳过旧的几何虹膜与刘海重贴，避免盖住新眼睛
+        return;
+      }
+    }
+
     const gazeMag = Math.hypot(gazeX, gazeY);
     const alpha = Math.min(1, gazeMag / 0.55);
     if (alpha <= 0.02) return;
