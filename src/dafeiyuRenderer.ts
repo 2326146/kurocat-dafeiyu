@@ -124,6 +124,8 @@ export interface HumanoidSkin {
   chatAnchor: { x: number; y: number };
   /** 摸头时冒出的爱心图标 */
   heartEmoji: string;
+  /** 摸头时冒出的另一半图标（大肥鱼是水滴，克劳德是小花） */
+  dropEmoji: string;
   /** 音乐音符的主色 */
   noteColor: string;
   /** 耳机上的点缀色 */
@@ -146,6 +148,7 @@ export const SKIN_DAFEIYU: HumanoidSkin = {
   hasHeadphones: true,
   useLiveEyes: true,
   heartEmoji: '💙',
+  dropEmoji: '💧',
   noteColor: '#8fe3e6',
   headphoneAccent: '#a6c7d8',
   chatAnchor: { x: 198, y: 90 },
@@ -166,6 +169,7 @@ export const SKIN_CLAUDE: HumanoidSkin = {
   hasHeadphones: true,
   useLiveEyes: false,
   heartEmoji: '🧡',
+  dropEmoji: '🌼',
   noteColor: '#ffb066',
   headphoneAccent: '#c9682f',
   chatAnchor: { x: 198, y: 90 },
@@ -1190,7 +1194,7 @@ export class DaFeiYuRenderer {
       ctx.save();
       ctx.globalAlpha = Math.max(0, p.life);
       ctx.font = '14px sans-serif';
-      ctx.fillText(p.kind === 'heart' ? this.skin.heartEmoji : '💧', p.x, p.y);
+      ctx.fillText(p.kind === 'heart' ? this.skin.heartEmoji : this.skin.dropEmoji, p.x, p.y);
       ctx.restore();
     }
 
