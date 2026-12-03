@@ -638,6 +638,15 @@ export class KuroCatEngine {
     this.stampHeldVk = null;
   }
 
+  /** 人形角色强调色：大肥鱼偏蓝，克劳德偏橙 */
+  private get humanoidAccentTop(): string {
+    return this.catBreed === 'claude' ? '#ffb066' : this.humanoidAccentTop;
+  }
+
+  private get humanoidAccentSide(): string {
+    return this.catBreed === 'claude' ? '#c9682f' : this.humanoidAccentSide;
+  }
+
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
     this.resetClaudeStamp();
     if (breedId === 'dafeiyu' || breedId === 'claude') {
@@ -1422,14 +1431,14 @@ export class KuroCatEngine {
     const primary = this.customSkin
       ? this.customSkin.accentColor
       : isHumanoidBreed(this.catBreed)
-        ? '#5cc8ff'
+        ? this.humanoidAccentTop
         : this.catBreed === 'ragdoll'
           ? '#7ac7ff'
           : '#d4f044';
     const scroll = this.customSkin
       ? this.customSkin.accentSideColor
       : isHumanoidBreed(this.catBreed)
-        ? '#2563eb'
+        ? this.humanoidAccentSide
         : this.catBreed === 'ragdoll'
           ? '#4690d8'
           : '#92ba12';
@@ -3752,14 +3761,14 @@ export class KuroCatEngine {
         topColor = this.customSkin
           ? this.customSkin.accentColor
           : isHumanoidBreed(this.catBreed)
-            ? '#5cc8ff'
+            ? this.humanoidAccentTop
             : this.catBreed === 'ragdoll'
               ? '#7ac7ff'
               : '#d2f244';
         sideColor = this.customSkin
           ? this.customSkin.accentSideColor
           : isHumanoidBreed(this.catBreed)
-            ? '#2563eb'
+            ? this.humanoidAccentSide
             : this.catBreed === 'ragdoll'
               ? '#4690d8'
               : '#8cb014';
@@ -3837,9 +3846,9 @@ export class KuroCatEngine {
     };
 
     const pickerAccentTop =
-      isHumanoidBreed(this.catBreed) ? '#5cc8ff' : this.catBreed === 'ragdoll' ? '#7ac7ff' : '#c8f538';
+      isHumanoidBreed(this.catBreed) ? this.humanoidAccentTop : this.catBreed === 'ragdoll' ? '#7ac7ff' : '#c8f538';
     const pickerAccentSide =
-      isHumanoidBreed(this.catBreed) ? '#2563eb' : this.catBreed === 'ragdoll' ? '#4690d8' : '#8cb014';
+      isHumanoidBreed(this.catBreed) ? this.humanoidAccentSide : this.catBreed === 'ragdoll' ? '#4690d8' : '#8cb014';
 
     if (!this.tailPickerActive) {
       // Cache the entire static keyboard (chassis + Gaussian shadowBlur + all 65/108 unpressed keycaps & legends)

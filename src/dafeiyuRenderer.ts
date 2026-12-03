@@ -122,6 +122,12 @@ export interface HumanoidSkin {
   useLiveEyes: boolean;
   /** 聊天气泡锚点（224×278 立绘空间） */
   chatAnchor: { x: number; y: number };
+  /** 摸头时冒出的爱心图标 */
+  heartEmoji: string;
+  /** 音乐音符的主色 */
+  noteColor: string;
+  /** 耳机上的点缀色 */
+  headphoneAccent: string;
   /** 袖子与手的配色 */
   sleeve: {
     top: string;
@@ -139,6 +145,9 @@ export const SKIN_DAFEIYU: HumanoidSkin = {
   hasTail: true,
   hasHeadphones: true,
   useLiveEyes: true,
+  heartEmoji: '💙',
+  noteColor: '#8fe3e6',
+  headphoneAccent: '#a6c7d8',
   chatAnchor: { x: 198, y: 90 },
   sleeve: {
     top: '#1f223b', mid: '#272b4b', bottom: '#31365e',
@@ -153,8 +162,12 @@ export const SKIN_CLAUDE: HumanoidSkin = {
     happy: claudeHappyUrl, angry: claudeAngryUrl,
   },
   hasTail: false,
-  hasHeadphones: false,
+  // Claude 也有耳机，点缀色换成暖铜
+  hasHeadphones: true,
   useLiveEyes: false,
+  heartEmoji: '🧡',
+  noteColor: '#ffb066',
+  headphoneAccent: '#c9682f',
   chatAnchor: { x: 198, y: 90 },
   sleeve: {
     top: '#f8ecd7', mid: '#f2e0c8', bottom: '#d9bea2',
@@ -1177,7 +1190,7 @@ export class DaFeiYuRenderer {
       ctx.save();
       ctx.globalAlpha = Math.max(0, p.life);
       ctx.font = '14px sans-serif';
-      ctx.fillText(p.kind === 'heart' ? '💙' : '💧', p.x, p.y);
+      ctx.fillText(p.kind === 'heart' ? this.skin.heartEmoji : '💧', p.x, p.y);
       ctx.restore();
     }
 
@@ -1326,7 +1339,7 @@ export class DaFeiYuRenderer {
       shape('M1.7 -17.2 Q2.6 -18.5 4.6 -17.3 Q6.5 -16.5 5.4 -14.2 C3.4 -10.8 2.9 -7.8 2.8 -4 Q2.7 -2.5 1.2 -2.5 Q-0.2 -2.8 0 -4.6 Q0.2 -12.4 1.7 -17.2Z', fork, 0.8);
       ctx.beginPath();
       ctx.ellipse(3.4, -16, 2.15, 2.5, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#a6c7d8';
+      ctx.fillStyle = `${this.skin.headphoneAccent}`;
       ctx.fill();
       ctx.strokeStyle = ink;
       ctx.lineWidth = 0.85;
@@ -1402,7 +1415,7 @@ export class DaFeiYuRenderer {
     ctx.lineJoin = 'round';
     const passes: Array<[number, string]> = [
       [3.4, 'rgba(255,255,255,0.92)'],
-      [1.6, '#8fe3e6'],
+      [1.6, `${this.skin.noteColor}`],
     ];
     for (const [w, style] of passes) {
       ctx.strokeStyle = style;
