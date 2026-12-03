@@ -640,11 +640,11 @@ export class KuroCatEngine {
 
   /** 人形角色强调色：大肥鱼偏蓝，克劳德偏橙 */
   private get humanoidAccentTop(): string {
-    return this.catBreed === 'claude' ? '#ffb066' : this.humanoidAccentTop;
+    return this.catBreed === 'claude' ? '#ffb066' : '#5cc8ff';
   }
 
   private get humanoidAccentSide(): string {
-    return this.catBreed === 'claude' ? '#c9682f' : this.humanoidAccentSide;
+    return this.catBreed === 'claude' ? '#c9682f' : '#2563eb';
   }
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
