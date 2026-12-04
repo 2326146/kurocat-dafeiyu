@@ -28,6 +28,12 @@ const STAMP_IMG_H = 128;
 const STAMP_ANCHOR_X = 48;
 const STAMP_ANCHOR_Y = 124;
 const STAMP_SOLE_W = 91;
+/**
+ * 章底宽度相对「一个普通键的键距」的比例。
+ * 素材包建议 0.94，但实机反馈整枚章偏小、第一眼看不出是道具，
+ * 放大到 1.25 让它在键帽上更醒目。
+ */
+const STAMP_SOLE_SCALE = 1.25;
 
 /** 人形角色：共用布局、身体弹簧、双手、键盘鼠标那套渲染 */
 export function isHumanoidBreed(breed: string | null | undefined): boolean {
@@ -233,6 +239,8 @@ const BODY_SLICES: Array<{ t: number; hw: number }> = [
 
 const IDLE_RENDER_AFTER_MS = 3000;
 const IDLE_RENDER_PAUSE_MS = 40;
+/** 空闲待机的目标帧率。原来约 18fps（55ms），用户反馈太顿，提到 30fps */
+const IDLE_RENDER_FPS = 30;
 const KEYBOARD_HIT_HALF_WIDTH_RATIO = 0.54;
 const KEYBOARD_HIT_HALF_HEIGHT_RATIO = 0.56;
 
@@ -1001,7 +1009,7 @@ export class KuroCatEngine {
         : 16.67
       : this.sleepAmount > 0.95
         ? 85
-        : Math.max(IDLE_RENDER_PAUSE_MS, 55);
+        : Math.max(IDLE_RENDER_PAUSE_MS, 1000 / IDLE_RENDER_FPS);
     const sleepMs = Math.max(4, Math.round(targetMs - workMs - this.vsyncMs * 0.35));
 
     // Pause after drawing so even a slow frame leaves CPU headroom on older hardware (Fixes #9).
@@ -1692,7 +1700,7 @@ export class KuroCatEngine {
 
     const layout = getKeyboardLayout(this.keyboardLayout);
     const keyPitch = this.kbWidth / layout.totalUnits;
-    const s = (keyPitch * 0.94) / STAMP_SOLE_W;
+    const s = (keyPitch * STAMP_SOLE_SCALE) / STAMP_SOLE_W;
 
     ctx.save();
     ctx.translate(pt.x, pt.y + yOff);

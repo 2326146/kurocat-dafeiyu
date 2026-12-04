@@ -106,7 +106,44 @@ mod platform {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+mod platform {
+    //! Windows 用 WASAPI 的峰值表：查询**默认输出设备**当前混音的峰值。
+    //! 任何 App 往这个设备送声音，峰值就大于 0；静音或没播放时是 0。
+    //! 不需要任何权限，也不用识别是哪个播放器。
+
+    use std::sync::Once;
+
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IAudioMeterInformation, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    static COM_INIT: Once = Once::new();
+
+    fn peak() -> Option<f32> {
+        unsafe {
+            COM_INIT.call_once(|| {
+                // 同线程重复初始化返回 S_FALSE，无害
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            });
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let meter: IAudioMeterInformation = device.Activate(CLSCTX_ALL, None).ok()?;
+            meter.GetPeakValue().ok()
+        }
+    }
+
+    pub fn is_output_running() -> bool {
+        // 约 -66dB 以上算作在出声
+        matches!(peak(), Some(v) if v > 0.0005)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod platform {
     /// 其他平台暂时恒定为「没有在放」
     pub fn is_output_running() -> bool {
