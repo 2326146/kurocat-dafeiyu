@@ -30,10 +30,16 @@ const STAMP_ANCHOR_Y = 124;
 const STAMP_SOLE_W = 91;
 /**
  * 章底宽度相对「一个普通键的键距」的比例。
- * 素材包建议 0.94，但实机反馈整枚章偏小、第一眼看不出是道具，
- * 放大到 1.25 让它在键帽上更醒目。
+ * 素材包建议 0.94；实机反馈太小、第一眼看不出是道具，
+ * 干脆不按按键尺寸卡，做成夸张的大印章（约 2.2 个键距宽、55px 高）。
  */
-const STAMP_SOLE_SCALE = 1.25;
+const STAMP_SOLE_SCALE = 2.2;
+/** 落章起始高度（逻辑像素），随章体放大一起加大 */
+const STAMP_DROP_H = 22;
+/** 松键弹起高度 */
+const STAMP_BOUNCE_H = 14;
+/** 落下的时长（毫秒）。体积变大后稍微放慢一点更像"砸下来" */
+const STAMP_FALL_MS = 70;
 
 /** 人形角色：共用布局、身体弹簧、双手、键盘鼠标那套渲染 */
 export function isHumanoidBreed(breed: string | null | undefined): boolean {
@@ -1678,16 +1684,16 @@ export class KuroCatEngine {
     const pt = this.getKeyWorldCenter(spec);
 
     // 落章：ease-out 从上方落下来
-    const appearT = Math.min(1, (now - this.stampShownAt) / 55);
+    const appearT = Math.min(1, (now - this.stampShownAt) / STAMP_FALL_MS);
     const ease = 1 - Math.pow(1 - appearT, 3);
-    let yOff = -13 * (1 - ease);
+    let yOff = -STAMP_DROP_H * (1 - ease);
     let rotDeg = -11 * (1 - ease);
     let alpha = 1;
 
     // 回弹：弹起 + 转正 + 淡出
     if (this.stampReleasedAt > 0) {
       const t = Math.min(1, (now - this.stampReleasedAt) / 100);
-      yOff -= 8 * t;
+      yOff -= STAMP_BOUNCE_H * t;
       rotDeg = 6 * t;
       alpha = 1 - t;
       if (t >= 1) {
