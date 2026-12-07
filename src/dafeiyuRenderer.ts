@@ -10,6 +10,11 @@ import claudeBlinkUrl from './assets/claude/blink.png';
 import claudeShyUrl from './assets/claude/shy.png';
 import claudeHappyUrl from './assets/claude/happy.png';
 import claudeAngryUrl from './assets/claude/angry.png';
+import grokIdleUrl from './assets/grok/idle.png';
+import grokBlinkUrl from './assets/grok/blink.png';
+import grokShyUrl from './assets/grok/shy.png';
+import grokHappyUrl from './assets/grok/happy.png';
+import grokAngryUrl from './assets/grok/angry.png';
 import eyeLeftSocketUrl from './assets/dafeiyu/eyes/left-socket.png';
 import eyeLeftIrisUrl from './assets/dafeiyu/eyes/left-iris.png';
 import eyeRightSocketUrl from './assets/dafeiyu/eyes/right-socket.png';
@@ -116,7 +121,7 @@ const DAFEIYU_EYES: ReadonlyArray<{
 export type SkinSpriteKey = 'idle' | 'blink' | 'shy' | 'happy' | 'angry';
 
 export interface HumanoidSkin {
-  id: 'dafeiyu' | 'claude';
+  id: 'dafeiyu' | 'claude' | 'grok';
   urls: Record<SkinSpriteKey, string>;
   /** 是否有鲸尾。Claude 没有，第三只手改由小铜章执行 */
   hasTail: boolean;
@@ -180,6 +185,27 @@ export const SKIN_CLAUDE: HumanoidSkin = {
   sleeve: {
     top: '#f8ecd7', mid: '#f2e0c8', bottom: '#d9bea2',
     outline: '#735947', paw: '#fcf1de', pawOutline: '#826550',
+  },
+};
+
+export const SKIN_GROK: HumanoidSkin = {
+  id: 'grok',
+  urls: {
+    idle: grokIdleUrl, blink: grokBlinkUrl, shy: grokShyUrl,
+    happy: grokHappyUrl, angry: grokAngryUrl,
+  },
+  // 黑桃尾是贴图资产，暂未接入；先不画程序鲸尾
+  hasTail: false,
+  hasHeadphones: true,
+  useLiveEyes: false,
+  heartEmoji: '🖤',
+  dropEmoji: '♠️',
+  noteColor: '#c94a6a',
+  headphoneAccent: '#87233f',
+  chatAnchor: { x: 198, y: 90 },
+  sleeve: {
+    top: '#493340', mid: '#35252e', bottom: '#251922',
+    outline: '#231c25', paw: '#f7e7df', pawOutline: '#99797c',
   },
 };
 
@@ -325,7 +351,7 @@ export class DaFeiYuRenderer {
     this.headphoneLayer = null;
   }
 
-  public getSkinId(): 'dafeiyu' | 'claude' {
+  public getSkinId(): 'dafeiyu' | 'claude' | 'grok' {
     return this.skin.id;
   }
 

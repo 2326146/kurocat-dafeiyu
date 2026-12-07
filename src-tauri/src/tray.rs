@@ -144,6 +144,7 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
     let breed_siamese = MenuItem::with_id(app, "breed_siamese", "暹罗猫", true, None::<&str>)?;
     let breed_dafeiyu = MenuItem::with_id(app, "breed_dafeiyu", "🐳 大肥鱼（鲸鱼娘）", true, None::<&str>)?;
     let breed_claude = MenuItem::with_id(app, "breed_claude", "🧡 克劳德（Claude 娘）", true, None::<&str>)?;
+    let breed_grok = MenuItem::with_id(app, "breed_grok", "♠️ Grok 娘", true, None::<&str>)?;
     let breed_menu = Submenu::with_items(
         app,
         "角色外观",
@@ -157,6 +158,7 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
             &breed_siamese,
             &breed_dafeiyu,
             &breed_claude,
+            &breed_grok,
         ],
     )?;
 
@@ -586,6 +588,7 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
                 "breed_siamese" => apply_breed_and_save(app, "siamese"),
                 "breed_dafeiyu" => apply_breed_and_save(app, "dafeiyu"),
                 "breed_claude" => apply_breed_and_save(app, "claude"),
+                "breed_grok" => apply_breed_and_save(app, "grok"),
                 "scale_25" => apply_scale_and_save(app, 0.25),
                 "scale_50" => apply_scale_and_save(app, 0.5),
                 "scale_75" => apply_scale_and_save(app, 0.75),

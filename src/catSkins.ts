@@ -227,4 +227,14 @@ export const DEFAULT_BUILTIN_CATS: CatSkinConfig[] = [
     accentColor: '#f8ecd7',
     accentSideColor: '#b88166',
   },
+  {
+    id: 'grok',
+    name: 'Grok 娘',
+    emoji: '♠️',
+    builtin: true,
+    furColor: '#2b1f27',
+    eyeColorTop: '#9a7bd6',
+    accentColor: '#87233f',
+    accentSideColor: '#5a1a2a',
+  },
 ];

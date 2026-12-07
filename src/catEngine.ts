@@ -13,9 +13,9 @@ import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
 
 export const LOGICAL_W = 420;
 export const LOGICAL_H = 440;
-export type CatBreed = 'black' | 'ragdoll' | 'dafeiyu' | 'claude';
+export type CatBreed = 'black' | 'ragdoll' | 'dafeiyu' | 'claude' | 'grok';
 
-import { SKIN_CLAUDE, SKIN_DAFEIYU } from './dafeiyuRenderer';
+import { SKIN_CLAUDE, SKIN_DAFEIYU, SKIN_GROK } from './dafeiyuRenderer';
 import claudeStampUrl from './assets/claude/stamp.png';
 
 /** Claude 的第三只手：浮空小铜章 */
@@ -43,7 +43,7 @@ const STAMP_FALL_MS = 70;
 
 /** 人形角色：共用布局、身体弹簧、双手、键盘鼠标那套渲染 */
 export function isHumanoidBreed(breed: string | null | undefined): boolean {
-  return breed === 'dafeiyu' || breed === 'claude';
+  return breed === 'dafeiyu' || breed === 'claude' || breed === 'grok';
 }
 export type KeyboardOrientation = 'cat' | 'viewer';
 export type TailKeyMode = 'smart' | 'custom' | 'edge' | 'off';
@@ -663,11 +663,13 @@ export class KuroCatEngine {
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
     this.resetClaudeStamp();
-    if (breedId === 'dafeiyu' || breedId === 'claude') {
+    if (breedId === 'dafeiyu' || breedId === 'claude' || breedId === 'grok') {
       this.catBreed = breedId as CatBreed;
       this.customSkin = null;
       catAudio.setPurrIntensity(0);
-      this.dafeiyu.setHumanoidSkin(breedId === 'claude' ? SKIN_CLAUDE : SKIN_DAFEIYU);
+      const skin =
+        breedId === 'claude' ? SKIN_CLAUDE : breedId === 'grok' ? SKIN_GROK : SKIN_DAFEIYU;
+      this.dafeiyu.setHumanoidSkin(skin);
     } else if ((breedId === 'black' || breedId === 'ragdoll') && (!skin || skin.builtin)) {
       this.catBreed = breedId;
       this.customSkin = null;
@@ -1222,7 +1224,9 @@ export class KuroCatEngine {
       // Claude 没有鲸尾：第三只手的情形暂时交给双手接（铜章是下一步的实现）。
       // 否则会命中「键帽亮了，两只手都没动」。
       // 大肥鱼用鲸尾拍键；Claude 没有尾巴，改成落下一枚小铜章（两只手各自留在原处）。
-      const tailForSkin = dafeiyuUseTail;
+      // 大肥鱼用鲸尾、克劳德用铜章；Grok 的黑桃尾还是贴图方案，暂未接入，
+      // 先把这类按键交给双手，避免"键帽亮了但没人按"。
+      const tailForSkin = dafeiyuUseTail && this.catBreed !== 'grok';
       if (this.catBreed === 'claude' && dafeiyuUseTail) {
         this.stampActive = true;
         this.stampSpec = spec;
