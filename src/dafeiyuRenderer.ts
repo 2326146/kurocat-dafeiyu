@@ -16,6 +16,7 @@ import grokShyUrl from './assets/grok/shy.png';
 import grokHappyUrl from './assets/grok/happy.png';
 import grokAngryUrl from './assets/grok/angry.png';
 import grokTailUrl from './assets/grok/tail.png';
+import dafeiyuTailUrl from './assets/dafeiyu/tail.png';
 import eyeLeftSocketUrl from './assets/dafeiyu/eyes/left-socket.png';
 import eyeLeftIrisUrl from './assets/dafeiyu/eyes/left-iris.png';
 import eyeRightSocketUrl from './assets/dafeiyu/eyes/right-socket.png';
@@ -154,9 +155,8 @@ export interface HumanoidSkin {
     pixelsPerUnit: number;
     /** 尾尖刚性段长度（贴图像素），拍键时这一段保持原比例 */
     rigidTipPx: number;
-    /** 挂点与待机尾尖（224×278 立绘坐标，可超出画布） */
+    /** 挂点（224×278 立绘坐标，可超出画布） */
     bodyAnchor: { x: number; y: number };
-    restTip: { x: number; y: number };
   };
   /** 袖子与手的配色 */
   sleeve: {
@@ -175,6 +175,17 @@ export const SKIN_DAFEIYU: HumanoidSkin = {
   hasTail: true,
   hasHeadphones: true,
   useLiveEyes: true,
+  tail: {
+    url: dafeiyuTailUrl,
+    // 从贴图 alpha 量出来的：尾根 (67,179)、尾尖 (342,85)，轴长 290.5px
+    root: { x: 67, y: 179 },
+    tip: { x: 342, y: 85 },
+    // 贴图像素 / 逻辑单位：轴长 290.5px ÷ 3.7 ≈ 78 逻辑单位，与原鲸尾长度相当
+    pixelsPerUnit: 3.7,
+    // 尾鳍那一段保持刚性，拍键时不会被拉变形
+    rigidTipPx: 90,
+    bodyAnchor: { x: 125.44, y: 218.23 },
+  },
   heartEmoji: '💙',
   dropEmoji: '💧',
   noteColor: '#8fe3e6',
@@ -228,7 +239,6 @@ export const SKIN_GROK: HumanoidSkin = {
     pixelsPerUnit: 4.3,
     rigidTipPx: 80,
     bodyAnchor: { x: 125.44, y: 218.23 },
-    restTip: { x: 249, y: 158 },
   },
   sleeve: {
     top: '#493340', mid: '#35252e', bottom: '#251922',
@@ -1116,9 +1126,7 @@ export class DaFeiYuRenderer {
     const tipX = tailRoot.x + this.tail.relX;
     const tipY = tailRoot.y + this.tail.relY;
     if (this.skin.tail) {
-      const cfg = this.skin.tail;
-      const rest = g.spritePointToWorld(cfg.restTip.x / 224, cfg.restTip.y / 278);
-      this.drawSpriteTail(ctx, now, 'back', tailRoot, rest, { x: tipX, y: tipY });
+      this.drawSpriteTail(ctx, 'back', tailRoot, { x: tipX, y: tipY });
     }
     this.drawWhaleTail(
       ctx,
@@ -1240,9 +1248,7 @@ export class DaFeiYuRenderer {
       const tipX = tailRoot.x + this.tail.relX;
       const tipY = tailRoot.y + this.tail.relY;
       if (this.skin.tail) {
-        const cfg = this.skin.tail;
-        const rest = g.spritePointToWorld(cfg.restTip.x / 224, cfg.restTip.y / 278);
-        this.drawSpriteTail(ctx, now, 'front', tailRoot, rest, { x: tipX, y: tipY });
+        this.drawSpriteTail(ctx, 'front', tailRoot, { x: tipX, y: tipY });
       }
       this.drawWhaleTail(
         ctx,
@@ -1598,27 +1604,16 @@ export class DaFeiYuRenderer {
    */
   private drawSpriteTail(
     ctx: CanvasRenderingContext2D,
-    now: number,
     layer: 'back' | 'front',
     anchorPt: { x: number; y: number },
-    restTip: { x: number; y: number },
-    wagTip: { x: number; y: number },
+    tip: { x: number; y: number },
   ): void {
     const t = this.skin.tail;
     const img = this.tailImg;
     if (!t || !img || !img.complete || img.naturalWidth === 0) return;
 
-    // 注意：activeWag 在拍键相会变成负数（idleWag*(1-phase) - 0.08*phase），
-    // 不能拿它判断"是否在拍"。用 heldVks / phase 更可靠。
-    const wagging = this.tail.heldVks.size > 0 || this.tail.phase > 0.12;
-    if (layer === 'front' && !wagging) return;
-
-    // 待机轻微摆动；拍键时用引擎算出的目标点
-    const swayX = Math.sin(now / 900 + 0.7) * 3.2;
-    const swayY = Math.cos(now / 1100) * 2.4;
-    const tip = wagging
-      ? wagTip
-      : { x: restTip.x + swayX, y: restTip.y + swayY };
+    // 待机摆动与拍键过渡都已经算进 relX/relY，直接用它作为尾尖
+    if (layer === 'front' && this.tail.phase < 0.12) return;
 
     const vx = t.tip.x - t.root.x;
     const vy = t.tip.y - t.root.y;
