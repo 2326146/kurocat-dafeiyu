@@ -431,6 +431,20 @@ export class DaFeiYuRenderer {
       angry: mk(angryUrl),
     };
     this.loadSkinSprites(SKIN_DAFEIYU);
+    // 默认皮肤就是大肥鱼，若不在这里加载尾巴，setHumanoidSkin 会因"同皮肤"早退，
+    // 导致尾巴贴图永远为空（实机表现为尾巴消失）。
+    this.loadSkinTail(SKIN_DAFEIYU);
+  }
+
+  /** 加载某套皮肤的尾巴贴图（没有尾巴的皮肤置空） */
+  private loadSkinTail(skin: HumanoidSkin): void {
+    if (!skin.tail) {
+      this.tailImg = null;
+      return;
+    }
+    const img = new Image();
+    img.src = skin.tail.url;
+    this.tailImg = img;
   }
 
   private loadSkinSprites(skin: HumanoidSkin): void {
@@ -456,13 +470,7 @@ export class DaFeiYuRenderer {
     this.hairBangsCanvas = null;
     this.hairBangsAttempted = false;
     this.headphoneLayer = null;
-    if (skin.tail) {
-      const img = new Image();
-      img.src = skin.tail.url;
-      this.tailImg = img;
-    } else {
-      this.tailImg = null;
-    }
+    this.loadSkinTail(skin);
   }
 
   public getSkinId(): 'dafeiyu' | 'claude' | 'grok' | 'gpt_dragon' | 'gemini_cat' {
