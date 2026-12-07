@@ -17,7 +17,6 @@ import grokShyUrl from './assets/grok/shy.png';
 import grokHappyUrl from './assets/grok/happy.png';
 import grokAngryUrl from './assets/grok/angry.png';
 import grokTailUrl from './assets/grok/tail.png';
-import dafeiyuTailUrl from './assets/dafeiyu/tail.png';
 import dragonIdleUrl from './assets/gpt_dragon/idle.png';
 import dragonBlinkUrl from './assets/gpt_dragon/blink.png';
 import dragonShyUrl from './assets/gpt_dragon/shy.png';
@@ -335,7 +334,7 @@ export class DaFeiYuRenderer {
   private headphoneLayer: HTMLCanvasElement | null = null;
   /** 贴图尾巴的图片（按皮肤加载） */
   private tailImg: HTMLImageElement | null = null;
-  /** 本帧贴图尾是否真的画出来了（用于决定要不要退回程序鲸尾） */
+  /** 前景与背后共用本帧已生成的贴图尾姿态。 */
   private tailSpriteDrawn = false;
   private tailPose: SpriteTailPose | null = null;
 
@@ -432,9 +431,6 @@ export class DaFeiYuRenderer {
       angry: mk(angryUrl),
     };
     this.loadSkinSprites(SKIN_DAFEIYU);
-    // 默认皮肤就是大肥鱼，若不在这里加载尾巴，setHumanoidSkin 会因"同皮肤"早退，
-    // 导致尾巴贴图永远为空（实机表现为尾巴消失）。
-    this.loadSkinTail(SKIN_DAFEIYU);
   }
 
   /** 加载某套皮肤的尾巴贴图（没有尾巴的皮肤置空） */
@@ -483,6 +479,8 @@ export class DaFeiYuRenderer {
     this.tailPose = null;
     this.tailSpriteDrawn = false;
     this.tail.initialized = false;
+    this.tail.relX = 84;
+    this.tail.relY = -36;
     this.tail.heldVks.clear();
     this.tail.phase = 0;
     this.tail.slapAt = this.tail.releaseAt = -10000;
@@ -868,8 +866,6 @@ export class DaFeiYuRenderer {
     // 2b) Whale tail physics (relative to waist anchor so rapid body shifts NEVER detach the tail!)
     const gTail = this.computeGeom(now, layout);
     const tailRoot = this.tailAnchor(gTail);
-    const rest = this.skin.tail?.restTip;
-    const restWorld = rest ? gTail.spritePointToWorld(rest.x / 224, rest.y / 278) : tailRoot;
     const wagSpeed = isHappy
       ? 0.015
       : this.typingHeat > 0.45
@@ -878,16 +874,14 @@ export class DaFeiYuRenderer {
           ? 0.0082
           : 0.0042;
     const idleWag = Math.sin(now * wagSpeed) * (isHappy ? 0.34 : 0.16 + this.typingHeat * 0.16);
-    const idleOffX = Math.min(layout.logicalW - 14, restWorld.x) - tailRoot.x + Math.sin(now * wagSpeed) * 4;
-    const idleOffY = restWorld.y - tailRoot.y + Math.cos(now * wagSpeed) * 3;
-
     const tailAge = Math.max(0, now - this.tail.slapAt);
     const holdingSlap =
       !layout.privacyMode &&
       (this.tail.heldVks.size > 0 || (this.tail.slapAt > 0 && tailAge < 260));
     let targetPhase = 0;
     if (holdingSlap) {
-      targetPhase = Math.max(this.tail.phase, Math.min(1, tailAge / 65));
+      targetPhase = Math.min(1, tailAge / 65);
+      if (this.skin.tail) targetPhase = Math.max(this.tail.phase, targetPhase);
     } else if (!layout.privacyMode && this.tail.slapAt > 0) {
       const holdEnd = Math.max(this.tail.slapAt + 260, this.tail.releaseAt);
       const retElapsed = Math.max(0, now - holdEnd);
@@ -897,18 +891,35 @@ export class DaFeiYuRenderer {
     if (this.tail.phase < 0.002 && targetPhase === 0) this.tail.phase = 0;
 
     const slapOffX = this.tail.slapTargetX - tailRoot.x;
-    const slapOffY = this.tail.slapTargetY + (layout.kbSurfaceY - layout.kbCenterY) - tailRoot.y;
-    // Sweep around the outside of the hair before crossing the desk. A straight
-    // interpolation from the raised idle tip to Tab would go through the body.
+    const slapOffY = this.tail.slapTargetY - tailRoot.y;
     const phase = this.tail.phase;
-    const v = 1 - phase;
-    const sideX = Math.min(layout.logicalW - 14 - tailRoot.x, Math.max(140, slapOffX + 18));
-    const targetRelX = v ** 3 * idleOffX + 3 * v * v * phase * idleOffX
-      + 3 * v * phase * phase * sideX + phase ** 3 * slapOffX;
-    const edgeOffY = layout.kbSurfaceY - layout.kbHeight / 2 - tailRoot.y;
-    const targetRelY = v ** 3 * idleOffY + 3 * v * v * phase * (edgeOffY + 12)
-      + 3 * v * phase * phase * (slapOffY + 32) + phase ** 3 * slapOffY;
-    const tLerp = this.tail.initialized ? 1 - Math.exp(-36 * dt) : 1;
+    let targetRelX: number;
+    let targetRelY: number;
+    let tLerp = 1 - Math.exp(-36 * dt);
+
+    if (this.skin.tail) {
+      const rest = this.skin.tail.restTip;
+      const restWorld = gTail.spritePointToWorld(rest.x / 224, rest.y / 278);
+      const idleOffX = Math.min(layout.logicalW - 14, restWorld.x) - tailRoot.x + Math.sin(now * wagSpeed) * 4;
+      const idleOffY = restWorld.y - tailRoot.y + Math.cos(now * wagSpeed) * 3;
+      const surfaceOffY = slapOffY + layout.kbSurfaceY - layout.kbCenterY;
+      const v = 1 - phase;
+      const sideX = Math.min(layout.logicalW - 14 - tailRoot.x, Math.max(140, slapOffX + 18));
+      const edgeOffY = layout.kbSurfaceY - layout.kbHeight / 2 - tailRoot.y;
+      targetRelX = v ** 3 * idleOffX + 3 * v * v * phase * idleOffX
+        + 3 * v * phase * phase * sideX + phase ** 3 * slapOffX;
+      targetRelY = v ** 3 * idleOffY + 3 * v * v * phase * (edgeOffY + 12)
+        + 3 * v * phase * phase * (surfaceOffY + 32) + phase ** 3 * surfaceOffY;
+      if (!this.tail.initialized) tLerp = 1;
+    } else {
+      // The classic fluke supplies the curvature itself. Its contact point
+      // travels straight from the short resting pose to the selected key.
+      const maxIdleOffX = Math.max(54, Math.min(86, layout.logicalW - 26 - tailRoot.x));
+      const idleOffX = maxIdleOffX + Math.sin(now * wagSpeed) * 9;
+      const idleOffY = -36 + Math.cos(now * wagSpeed * 1.15) * 7;
+      targetRelX = idleOffX + (slapOffX - idleOffX) * phase;
+      targetRelY = idleOffY + (slapOffY - idleOffY) * phase;
+    }
     this.tail.initialized = true;
     this.tail.relX += (targetRelX - this.tail.relX) * tLerp;
     this.tail.relY += (targetRelY - this.tail.relY) * tLerp;
@@ -1779,13 +1790,7 @@ export class DaFeiYuRenderer {
     logicalW: number,
     layer: 'back' | 'front',
   ): void {
-    if (!this.skin.hasTail) return;
-    if (this.skin.tail) {
-      // 有贴图尾时默认不画程序鲸尾；但大肥鱼的贴图若还没加载好或加载失败，
-      // 退回程序鲸尾，避免"尾巴凭空消失"。
-      const canFallback = this.skin.id === 'dafeiyu' && !this.tailSpriteDrawn;
-      if (!canFallback) return;
-    }
+    if (!this.skin.hasTail || this.skin.tail) return;
     const idleCtrlX = rootX + 52;
     const idleCtrlY = rootY - 6;
     // Smoothly wrap around the right hip and sweep over the keyboard deck when slapping far-left keys
