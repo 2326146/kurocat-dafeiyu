@@ -1226,7 +1226,7 @@ export class KuroCatEngine {
       // 大肥鱼用鲸尾拍键；Claude 没有尾巴，改成落下一枚小铜章（两只手各自留在原处）。
       // 大肥鱼用鲸尾、克劳德用铜章；Grok 的黑桃尾还是贴图方案，暂未接入，
       // 先把这类按键交给双手，避免"键帽亮了但没人按"。
-      const tailForSkin = dafeiyuUseTail && this.catBreed !== 'grok';
+      const tailForSkin = dafeiyuUseTail;
       if (this.catBreed === 'claude' && dafeiyuUseTail) {
         this.stampActive = true;
         this.stampSpec = spec;

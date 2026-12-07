@@ -15,6 +15,7 @@ import grokBlinkUrl from './assets/grok/blink.png';
 import grokShyUrl from './assets/grok/shy.png';
 import grokHappyUrl from './assets/grok/happy.png';
 import grokAngryUrl from './assets/grok/angry.png';
+import grokTailUrl from './assets/grok/tail.png';
 import eyeLeftSocketUrl from './assets/dafeiyu/eyes/left-socket.png';
 import eyeLeftIrisUrl from './assets/dafeiyu/eyes/left-iris.png';
 import eyeRightSocketUrl from './assets/dafeiyu/eyes/right-socket.png';
@@ -139,6 +140,24 @@ export interface HumanoidSkin {
   noteColor: string;
   /** 耳机上的点缀色 */
   headphoneAccent: string;
+  /**
+   * 贴图尾巴。给了就画贴图尾（Grok、后续的龙娘/猫娘）；
+   * 没给则沿用大肥鱼的程序化鲸尾。
+   */
+  tail?: {
+    url: string;
+    /** 贴图内尾根的像素坐标 */
+    root: { x: number; y: number };
+    /** 贴图内尾尖的像素坐标 */
+    tip: { x: number; y: number };
+    /** 贴图像素 / 逻辑单位，用于保持尾巴粗细不随距离变化 */
+    pixelsPerUnit: number;
+    /** 尾尖刚性段长度（贴图像素），拍键时这一段保持原比例 */
+    rigidTipPx: number;
+    /** 挂点与待机尾尖（224×278 立绘坐标，可超出画布） */
+    bodyAnchor: { x: number; y: number };
+    restTip: { x: number; y: number };
+  };
   /** 袖子与手的配色 */
   sleeve: {
     top: string;
@@ -194,8 +213,7 @@ export const SKIN_GROK: HumanoidSkin = {
     idle: grokIdleUrl, blink: grokBlinkUrl, shy: grokShyUrl,
     happy: grokHappyUrl, angry: grokAngryUrl,
   },
-  // 黑桃尾是贴图资产，暂未接入；先不画程序鲸尾
-  hasTail: false,
+  hasTail: true,
   hasHeadphones: true,
   useLiveEyes: false,
   heartEmoji: '🖤',
@@ -203,6 +221,15 @@ export const SKIN_GROK: HumanoidSkin = {
   noteColor: '#c94a6a',
   headphoneAccent: '#87233f',
   chatAnchor: { x: 198, y: 90 },
+  tail: {
+    url: grokTailUrl,
+    root: { x: 29, y: 183 },
+    tip: { x: 413, y: 51 },
+    pixelsPerUnit: 4.3,
+    rigidTipPx: 80,
+    bodyAnchor: { x: 125.44, y: 218.23 },
+    restTip: { x: 249, y: 158 },
+  },
   sleeve: {
     top: '#493340', mid: '#35252e', bottom: '#251922',
     outline: '#231c25', paw: '#f7e7df', pawOutline: '#99797c',
@@ -231,6 +258,8 @@ export class DaFeiYuRenderer {
   private hairBangsCanvas: HTMLCanvasElement | null = null;
   private hairBangsAttempted = false;
   private headphoneLayer: HTMLCanvasElement | null = null;
+  /** 贴图尾巴的图片（按皮肤加载） */
+  private tailImg: HTMLImageElement | null = null;
 
   private lastKeyAt = -10000;
   private lastKeyGazeAt = -10000;
@@ -349,6 +378,13 @@ export class DaFeiYuRenderer {
     this.hairBangsCanvas = null;
     this.hairBangsAttempted = false;
     this.headphoneLayer = null;
+    if (skin.tail) {
+      const img = new Image();
+      img.src = skin.tail.url;
+      this.tailImg = img;
+    } else {
+      this.tailImg = null;
+    }
   }
 
   public getSkinId(): 'dafeiyu' | 'claude' | 'grok' {
@@ -1079,6 +1115,11 @@ export class DaFeiYuRenderer {
     const tailRoot = g.spritePointToWorld(0.56, 0.785);
     const tipX = tailRoot.x + this.tail.relX;
     const tipY = tailRoot.y + this.tail.relY;
+    if (this.skin.tail) {
+      const cfg = this.skin.tail;
+      const rest = g.spritePointToWorld(cfg.restTip.x / 224, cfg.restTip.y / 278);
+      this.drawSpriteTail(ctx, now, 'back', tailRoot, rest, { x: tipX, y: tipY });
+    }
     this.drawWhaleTail(
       ctx,
       tailRoot.x,
@@ -1198,6 +1239,11 @@ export class DaFeiYuRenderer {
     if (this.tail.phase > 0.12) {
       const tipX = tailRoot.x + this.tail.relX;
       const tipY = tailRoot.y + this.tail.relY;
+      if (this.skin.tail) {
+        const cfg = this.skin.tail;
+        const rest = g.spritePointToWorld(cfg.restTip.x / 224, cfg.restTip.y / 278);
+        this.drawSpriteTail(ctx, now, 'front', tailRoot, rest, { x: tipX, y: tipY });
+      }
       this.drawWhaleTail(
         ctx,
         tailRoot.x,
@@ -1544,6 +1590,59 @@ export class DaFeiYuRenderer {
     ctx.restore();
   }
 
+  /**
+   * 通用贴图尾巴。
+   * 把贴图的「根→尖」向量对齐到目标方向：沿轴缩放（长度可随距离变化），
+   * 垂直方向按 pixelsPerUnit 缩放，保证尾巴不会因为拉长而变粗。
+   * 前景层只画尾尖那一段（刚性段），实现"拍键时尾尖越过键盘"。
+   */
+  private drawSpriteTail(
+    ctx: CanvasRenderingContext2D,
+    now: number,
+    layer: 'back' | 'front',
+    anchorPt: { x: number; y: number },
+    restTip: { x: number; y: number },
+    wagTip: { x: number; y: number },
+  ): void {
+    const t = this.skin.tail;
+    const img = this.tailImg;
+    if (!t || !img || !img.complete || img.naturalWidth === 0) return;
+
+    const wagging = this.tail.activeWag > 0.05;
+    if (layer === 'front' && !wagging) return;
+
+    // 待机轻微摆动；拍键时用引擎算出的目标点
+    const swayX = Math.sin(now / 900 + 0.7) * 3.2;
+    const swayY = Math.cos(now / 1100) * 2.4;
+    const tip = wagging
+      ? wagTip
+      : { x: restTip.x + swayX, y: restTip.y + swayY };
+
+    const vx = t.tip.x - t.root.x;
+    const vy = t.tip.y - t.root.y;
+    const axisLen = Math.hypot(vx, vy);
+    if (axisLen < 1) return;
+    const texAng = Math.atan2(vy, vx);
+
+    const wx = tip.x - anchorPt.x;
+    const wy = tip.y - anchorPt.y;
+    const wlen = Math.max(1, Math.hypot(wx, wy));
+    const targetAng = Math.atan2(wy, wx);
+
+    ctx.save();
+    ctx.globalAlpha = layer === 'front' ? Math.min(1, this.tail.activeWag) : 1;
+    ctx.translate(anchorPt.x, anchorPt.y);
+    ctx.rotate(targetAng - texAng);
+    ctx.scale(wlen / axisLen, 1 / t.pixelsPerUnit);
+    if (layer === 'front') {
+      ctx.beginPath();
+      ctx.rect(axisLen - t.rigidTipPx, -img.naturalHeight, t.rigidTipPx, img.naturalHeight * 2);
+      ctx.clip();
+    }
+    ctx.drawImage(img, -t.root.x, -t.root.y);
+    ctx.restore();
+  }
+
   private drawWhaleTail(
     ctx: CanvasRenderingContext2D,
     rootX: number,
@@ -1555,7 +1654,7 @@ export class DaFeiYuRenderer {
     logicalW: number,
     layer: 'back' | 'front',
   ): void {
-    if (!this.skin.hasTail) return;
+    if (!this.skin.hasTail || this.skin.tail) return;
     const idleCtrlX = rootX + 52;
     const idleCtrlY = rootY - 6;
     // Smoothly wrap around the right hip and sweep over the keyboard deck when slapping far-left keys
