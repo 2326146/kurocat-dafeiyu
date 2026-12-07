@@ -13,9 +13,15 @@ import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
 
 export const LOGICAL_W = 420;
 export const LOGICAL_H = 440;
-export type CatBreed = 'black' | 'ragdoll' | 'dafeiyu' | 'claude' | 'grok';
+export type CatBreed = 'black' | 'ragdoll' | 'dafeiyu' | 'claude' | 'grok' | 'gpt_dragon' | 'gemini_cat';
 
-import { SKIN_CLAUDE, SKIN_DAFEIYU, SKIN_GROK } from './dafeiyuRenderer';
+import {
+  SKIN_CLAUDE,
+  SKIN_DAFEIYU,
+  SKIN_GEMINI_CAT,
+  SKIN_GPT_DRAGON,
+  SKIN_GROK,
+} from './dafeiyuRenderer';
 import claudeStampUrl from './assets/claude/stamp.png';
 
 /** Claude 的第三只手：浮空小铜章 */
@@ -43,7 +49,13 @@ const STAMP_FALL_MS = 70;
 
 /** 人形角色：共用布局、身体弹簧、双手、键盘鼠标那套渲染 */
 export function isHumanoidBreed(breed: string | null | undefined): boolean {
-  return breed === 'dafeiyu' || breed === 'claude' || breed === 'grok';
+  return (
+    breed === 'dafeiyu' ||
+    breed === 'claude' ||
+    breed === 'grok' ||
+    breed === 'gpt_dragon' ||
+    breed === 'gemini_cat'
+  );
 }
 export type KeyboardOrientation = 'cat' | 'viewer';
 export type TailKeyMode = 'smart' | 'custom' | 'edge' | 'off';
@@ -663,12 +675,20 @@ export class KuroCatEngine {
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
     this.resetClaudeStamp();
-    if (breedId === 'dafeiyu' || breedId === 'claude' || breedId === 'grok') {
+    if (isHumanoidBreed(breedId)) {
       this.catBreed = breedId as CatBreed;
       this.customSkin = null;
       catAudio.setPurrIntensity(0);
       const skin =
-        breedId === 'claude' ? SKIN_CLAUDE : breedId === 'grok' ? SKIN_GROK : SKIN_DAFEIYU;
+        breedId === 'claude'
+          ? SKIN_CLAUDE
+          : breedId === 'grok'
+            ? SKIN_GROK
+            : breedId === 'gpt_dragon'
+              ? SKIN_GPT_DRAGON
+              : breedId === 'gemini_cat'
+                ? SKIN_GEMINI_CAT
+                : SKIN_DAFEIYU;
       this.dafeiyu.setHumanoidSkin(skin);
     } else if ((breedId === 'black' || breedId === 'ragdoll') && (!skin || skin.builtin)) {
       this.catBreed = breedId;

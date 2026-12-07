@@ -17,6 +17,18 @@ import grokHappyUrl from './assets/grok/happy.png';
 import grokAngryUrl from './assets/grok/angry.png';
 import grokTailUrl from './assets/grok/tail.png';
 import dafeiyuTailUrl from './assets/dafeiyu/tail.png';
+import dragonIdleUrl from './assets/gpt_dragon/idle.png';
+import dragonBlinkUrl from './assets/gpt_dragon/blink.png';
+import dragonShyUrl from './assets/gpt_dragon/shy.png';
+import dragonHappyUrl from './assets/gpt_dragon/happy.png';
+import dragonAngryUrl from './assets/gpt_dragon/angry.png';
+import dragonTailUrl from './assets/gpt_dragon/tail.png';
+import catIdleUrl from './assets/gemini_cat/idle.png';
+import catBlinkUrl from './assets/gemini_cat/blink.png';
+import catShyUrl from './assets/gemini_cat/shy.png';
+import catHappyUrl from './assets/gemini_cat/happy.png';
+import catAngryUrl from './assets/gemini_cat/angry.png';
+import catTailUrl from './assets/gemini_cat/tail.png';
 import eyeLeftSocketUrl from './assets/dafeiyu/eyes/left-socket.png';
 import eyeLeftIrisUrl from './assets/dafeiyu/eyes/left-iris.png';
 import eyeRightSocketUrl from './assets/dafeiyu/eyes/right-socket.png';
@@ -123,7 +135,7 @@ const DAFEIYU_EYES: ReadonlyArray<{
 export type SkinSpriteKey = 'idle' | 'blink' | 'shy' | 'happy' | 'angry';
 
 export interface HumanoidSkin {
-  id: 'dafeiyu' | 'claude' | 'grok';
+  id: 'dafeiyu' | 'claude' | 'grok' | 'gpt_dragon' | 'gemini_cat';
   urls: Record<SkinSpriteKey, string>;
   /** 是否有鲸尾。Claude 没有，第三只手改由小铜章执行 */
   hasTail: boolean;
@@ -243,6 +255,62 @@ export const SKIN_GROK: HumanoidSkin = {
   sleeve: {
     top: '#493340', mid: '#35252e', bottom: '#251922',
     outline: '#231c25', paw: '#f7e7df', pawOutline: '#99797c',
+  },
+};
+
+export const SKIN_GPT_DRAGON: HumanoidSkin = {
+  id: 'gpt_dragon',
+  urls: {
+    idle: dragonIdleUrl, blink: dragonBlinkUrl, shy: dragonShyUrl,
+    happy: dragonHappyUrl, angry: dragonAngryUrl,
+  },
+  hasTail: true,
+  hasHeadphones: true,
+  useLiveEyes: false,
+  heartEmoji: '🤍',
+  dropEmoji: '❄️',
+  noteColor: '#c9a8f0',
+  headphoneAccent: '#ab91ce',
+  chatAnchor: { x: 198, y: 90 },
+  tail: {
+    url: dragonTailUrl,
+    root: { x: 22, y: 145 },
+    tip: { x: 430, y: 51 },
+    pixelsPerUnit: 4,
+    rigidTipPx: 80,
+    bodyAnchor: { x: 125.44, y: 218.23 },
+  },
+  sleeve: {
+    top: '#f6f2fa', mid: '#e5dcec', bottom: '#c5b4d6',
+    outline: '#77667e', paw: '#f6e8e1', pawOutline: '#957d82',
+  },
+};
+
+export const SKIN_GEMINI_CAT: HumanoidSkin = {
+  id: 'gemini_cat',
+  urls: {
+    idle: catIdleUrl, blink: catBlinkUrl, shy: catShyUrl,
+    happy: catHappyUrl, angry: catAngryUrl,
+  },
+  hasTail: true,
+  hasHeadphones: true,
+  useLiveEyes: false,
+  heartEmoji: '💜',
+  dropEmoji: '🐾',
+  noteColor: '#c98ff0',
+  headphoneAccent: '#b68de9',
+  chatAnchor: { x: 198, y: 90 },
+  tail: {
+    url: catTailUrl,
+    root: { x: 43, y: 334 },
+    tip: { x: 395, y: 82 },
+    pixelsPerUnit: 5.4,
+    rigidTipPx: 100,
+    bodyAnchor: { x: 125.44, y: 218.23 },
+  },
+  sleeve: {
+    top: '#51447e', mid: '#362b67', bottom: '#2d2256',
+    outline: '#32203d', paw: '#f8e5e4', pawOutline: '#98798c',
   },
 };
 
@@ -397,7 +465,7 @@ export class DaFeiYuRenderer {
     }
   }
 
-  public getSkinId(): 'dafeiyu' | 'claude' | 'grok' {
+  public getSkinId(): 'dafeiyu' | 'claude' | 'grok' | 'gpt_dragon' | 'gemini_cat' {
     return this.skin.id;
   }
 

@@ -145,6 +145,8 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
     let breed_dafeiyu = MenuItem::with_id(app, "breed_dafeiyu", "🐳 大肥鱼（鲸鱼娘）", true, None::<&str>)?;
     let breed_claude = MenuItem::with_id(app, "breed_claude", "🧡 克劳德（Claude 娘）", true, None::<&str>)?;
     let breed_grok = MenuItem::with_id(app, "breed_grok", "♠️ Grok 娘", true, None::<&str>)?;
+    let breed_dragon = MenuItem::with_id(app, "breed_gpt_dragon", "🐉 GPT 白龙娘", true, None::<&str>)?;
+    let breed_gemini = MenuItem::with_id(app, "breed_gemini_cat", "🐱 Gemini 猫娘", true, None::<&str>)?;
     let breed_menu = Submenu::with_items(
         app,
         "角色外观",
@@ -159,6 +161,8 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
             &breed_dafeiyu,
             &breed_claude,
             &breed_grok,
+            &breed_dragon,
+            &breed_gemini,
         ],
     )?;
 
@@ -589,6 +593,8 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
                 "breed_dafeiyu" => apply_breed_and_save(app, "dafeiyu"),
                 "breed_claude" => apply_breed_and_save(app, "claude"),
                 "breed_grok" => apply_breed_and_save(app, "grok"),
+                "breed_gpt_dragon" => apply_breed_and_save(app, "gpt_dragon"),
+                "breed_gemini_cat" => apply_breed_and_save(app, "gemini_cat"),
                 "scale_25" => apply_scale_and_save(app, 0.25),
                 "scale_50" => apply_scale_and_save(app, 0.5),
                 "scale_75" => apply_scale_and_save(app, 0.75),
