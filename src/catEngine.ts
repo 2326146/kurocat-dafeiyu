@@ -366,6 +366,8 @@ export class KuroCatEngine {
       (Array.isArray(keyIds) ? keyIds : []).map((id) => String(id).trim().toLowerCase()).filter(Boolean),
     );
     if (this.tailKeyMode === 'off') {
+      this.dafeiyu.resetTailMotion();
+      this.resetClaudeStamp();
       this.catTail.active = false;
       this.catTail.heldVks.clear();
       this.catTailHeldAt.clear();
@@ -402,6 +404,7 @@ export class KuroCatEngine {
   }
 
   public previewTailTap(specId: string): void {
+    if (this.privacyMode) return;
     const layout = getKeyboardLayout(this.keyboardLayout);
     const spec = layout.keys.find((k) => k.id === specId);
     if (!spec) return;
@@ -413,8 +416,16 @@ export class KuroCatEngine {
       anim.lastHitAt = now;
     }
     const targetPt = this.getTailTargetPoint(spec);
-    if (this.catBreed === 'dafeiyu') {
-      this.dafeiyu.triggerTailPreview(targetPt, this.buildDaFeiYuLayout());
+    if (isHumanoidBreed(this.catBreed)) {
+      if (this.catBreed === 'claude') {
+        this.stampSpec = spec;
+        this.stampActive = true;
+        this.stampShownAt = now;
+        this.stampReleasedAt = now + 220;
+        this.stampHeldVk = null;
+      } else {
+        this.dafeiyu.triggerTailPreview(targetPt, this.buildDaFeiYuLayout());
+      }
       return;
     }
     if (!this.catTail.active && this.catTail.reach < 0.08) {
@@ -719,6 +730,10 @@ export class KuroCatEngine {
     const nextLayout: KeyboardLayoutId = layout === '108' ? '108' : '65';
     const nextOrientation: KeyboardOrientation = orientation === 'viewer' ? 'viewer' : 'cat';
     const layoutChanged = this.keyboardLayout !== nextLayout;
+    if (layoutChanged || this.keyboardOrientation !== nextOrientation) {
+      this.dafeiyu.resetTailMotion();
+      this.resetClaudeStamp();
+    }
     this.keyboardLayout = nextLayout;
     this.keyboardOrientation = nextOrientation;
 
@@ -736,6 +751,16 @@ export class KuroCatEngine {
     this.wakeRendering();
   }
 
+  private readonly clipKeyboardSurface = (ctx: CanvasRenderingContext2D): void => {
+    ctx.save();
+    ctx.translate(this.kbCenterX, this.kbCenterY + this.kbBounce * 1.1 + this.deskHopY);
+    ctx.rotate(this.kbTiltRad);
+    this.trapezoidPath(ctx, this.kbWidth * 0.955 / 2, this.kbWidth * 1.035 / 2,
+      -this.kbHeight / 2, this.kbHeight / 2, 6.5);
+    ctx.restore();
+    ctx.clip();
+  };
+
   private buildDaFeiYuLayout(): DaFeiYuLayout {
     const mx = this.mouseBaseX + this.mouseOffsetX;
     const my = this.mouseBaseY + this.mouseOffsetY;
@@ -749,6 +774,8 @@ export class KuroCatEngine {
       logicalW: this.logicalW,
       kbCenterX: this.kbCenterX,
       kbCenterY: this.kbCenterY,
+      kbSurfaceY: this.kbCenterY + this.kbBounce * 1.1 + this.deskHopY,
+      clipKeyboardSurface: this.clipKeyboardSurface,
       kbWidth: this.kbWidth,
       kbHeight: this.kbHeight,
       kbTiltRad: this.kbTiltRad,
@@ -1241,11 +1268,7 @@ export class KuroCatEngine {
       const dafeiyuUseTail =
         useTail ||
         this.shouldUseTailForKey(spec, rawKeyPt, dafeiyuMouseBusy, prevAnyKeyAt, now);
-      // Claude 没有鲸尾：第三只手的情形暂时交给双手接（铜章是下一步的实现）。
-      // 否则会命中「键帽亮了，两只手都没动」。
-      // 大肥鱼用鲸尾拍键；Claude 没有尾巴，改成落下一枚小铜章（两只手各自留在原处）。
-      // 大肥鱼用鲸尾、克劳德用铜章；Grok 的黑桃尾还是贴图方案，暂未接入，
-      // 先把这类按键交给双手，避免"键帽亮了但没人按"。
+      // 有尾巴的皮肤共用拍键动作，Claude 的同一输入交给铜章。
       const tailForSkin = dafeiyuUseTail;
       if (this.catBreed === 'claude' && dafeiyuUseTail) {
         this.stampActive = true;
@@ -1715,7 +1738,7 @@ export class KuroCatEngine {
     let alpha = 1;
 
     // 回弹：弹起 + 转正 + 淡出
-    if (this.stampReleasedAt > 0) {
+    if (this.stampReleasedAt > 0 && now >= this.stampReleasedAt) {
       const t = Math.min(1, (now - this.stampReleasedAt) / 100);
       yOff -= STAMP_BOUNCE_H * t;
       rotDeg = 6 * t;
