@@ -1608,7 +1608,9 @@ export class DaFeiYuRenderer {
     const img = this.tailImg;
     if (!t || !img || !img.complete || img.naturalWidth === 0) return;
 
-    const wagging = this.tail.activeWag > 0.05;
+    // 注意：activeWag 在拍键相会变成负数（idleWag*(1-phase) - 0.08*phase），
+    // 不能拿它判断"是否在拍"。用 heldVks / phase 更可靠。
+    const wagging = this.tail.heldVks.size > 0 || this.tail.phase > 0.12;
     if (layer === 'front' && !wagging) return;
 
     // 待机轻微摆动；拍键时用引擎算出的目标点
@@ -1630,7 +1632,7 @@ export class DaFeiYuRenderer {
     const targetAng = Math.atan2(wy, wx);
 
     ctx.save();
-    ctx.globalAlpha = layer === 'front' ? Math.min(1, this.tail.activeWag) : 1;
+    ctx.globalAlpha = layer === 'front' ? Math.min(1, this.tail.phase * 1.5) : 1;
     ctx.translate(anchorPt.x, anchorPt.y);
     ctx.rotate(targetAng - texAng);
     ctx.scale(wlen / axisLen, 1 / t.pixelsPerUnit);
