@@ -1691,19 +1691,21 @@ export class DaFeiYuRenderer {
     if (!t || !img || !img.complete || img.naturalWidth === 0) return false;
 
     const phase = this.tail.phase;
-    if (layer === 'front' && phase < 0.12) return false;
+    // 一拍下去就切到前景层，否则尾巴会被键盘挡住，看着像从键盘里穿出来
+    if (layer === 'front' && phase < 0.02) return false;
 
-    // 待机：按贴图原始比例还原尾尖（根到尖的距离 ÷ 像素比），
-    // 不再借用鲸尾那套与角色无关的偏移。
-    const restX = (t.tip.x - t.root.x) / t.pixelsPerUnit;
-    const restY = (t.tip.y - t.root.y) / t.pixelsPerUnit;
+    // 待机：贴图原始比例，再放大一点让尾巴探出身体轮廓（否则会被头发挡住）
+    const REST_EXTEND = 1.35;
+    const restX = ((t.tip.x - t.root.x) / t.pixelsPerUnit) * REST_EXTEND;
+    const restY = ((t.tip.y - t.root.y) / t.pixelsPerUnit) * REST_EXTEND;
+    const restLen = Math.hypot(restX, restY);
     const sway = Math.sin(now * 0.0042) * 4;
     const restTipX = anchorPt.x + restX + sway;
     const restTipY = anchorPt.y + restY + Math.cos(now * 0.0037) * 3;
 
     // 拍键：朝按键目标插值
-    const tipX = restTipX + (this.tail.slapTargetX - restTipX) * phase;
-    const tipY = restTipY + (this.tail.slapTargetY - restTipY) * phase;
+    const wantX = restTipX + (this.tail.slapTargetX - restTipX) * phase;
+    const wantY = restTipY + (this.tail.slapTargetY - restTipY) * phase;
 
     const vx = t.tip.x - t.root.x;
     const vy = t.tip.y - t.root.y;
@@ -1711,16 +1713,21 @@ export class DaFeiYuRenderer {
     if (axisLen < 1) return false;
     const texAng = Math.atan2(vy, vx);
 
-    const wx = tipX - anchorPt.x;
-    const wy = tipY - anchorPt.y;
-    const wlen = Math.max(1, Math.hypot(wx, wy));
+    const wx = wantX - anchorPt.x;
+    const wy = wantY - anchorPt.y;
+    const wantLen = Math.max(1, Math.hypot(wx, wy));
     const targetAng = Math.atan2(wy, wx);
+
+    // 限制拉伸：最多拉到待机长度的 1.9 倍，超出就朝按键方向停住，
+    // 避免"一根细棍子横在键盘上"
+    const drawLen = Math.min(wantLen, restLen * 1.9);
+    const stretch = drawLen / restLen;
 
     ctx.save();
     ctx.translate(anchorPt.x, anchorPt.y);
     ctx.rotate(targetAng - texAng);
-    // 沿轴按目标距离缩放（长度自适应），垂直按像素比缩放（粗细不变）
-    ctx.scale(wlen / axisLen, 1 / t.pixelsPerUnit);
+    // 拉长时按比例略微加粗，保持体量感
+    ctx.scale(drawLen / axisLen, (1 / t.pixelsPerUnit) * (0.85 + 0.35 * stretch));
     ctx.drawImage(img, -t.root.x, -t.root.y);
     ctx.restore();
     return true;
