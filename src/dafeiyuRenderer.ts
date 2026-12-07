@@ -338,6 +338,8 @@ export class DaFeiYuRenderer {
   private headphoneLayer: HTMLCanvasElement | null = null;
   /** 贴图尾巴的图片（按皮肤加载） */
   private tailImg: HTMLImageElement | null = null;
+  /** 本帧贴图尾是否真的画出来了（用于决定要不要退回程序鲸尾） */
+  private tailSpriteDrawn = false;
 
   private lastKeyAt = -10000;
   private lastKeyGazeAt = -10000;
@@ -1201,9 +1203,9 @@ export class DaFeiYuRenderer {
     const tailRoot = g.spritePointToWorld(0.56, 0.785);
     const tipX = tailRoot.x + this.tail.relX;
     const tipY = tailRoot.y + this.tail.relY;
-    if (this.skin.tail) {
-      this.drawSpriteTail(ctx, 'back', tailRoot, { x: tipX, y: tipY });
-    }
+    this.tailSpriteDrawn = this.skin.tail
+      ? this.drawSpriteTail(ctx, 'back', tailRoot, { x: tipX, y: tipY })
+      : false;
     this.drawWhaleTail(
       ctx,
       tailRoot.x,
@@ -1683,18 +1685,18 @@ export class DaFeiYuRenderer {
     layer: 'back' | 'front',
     anchorPt: { x: number; y: number },
     tip: { x: number; y: number },
-  ): void {
+  ): boolean {
     const t = this.skin.tail;
     const img = this.tailImg;
-    if (!t || !img || !img.complete || img.naturalWidth === 0) return;
+    if (!t || !img || !img.complete || img.naturalWidth === 0) return false;
 
     // 待机摆动与拍键过渡都已经算进 relX/relY，直接用它作为尾尖
-    if (layer === 'front' && this.tail.phase < 0.12) return;
+    if (layer === 'front' && this.tail.phase < 0.12) return false;
 
     const vx = t.tip.x - t.root.x;
     const vy = t.tip.y - t.root.y;
     const axisLen = Math.hypot(vx, vy);
-    if (axisLen < 1) return;
+    if (axisLen < 1) return false;
     const texAng = Math.atan2(vy, vx);
 
     const wx = tip.x - anchorPt.x;
@@ -1714,6 +1716,7 @@ export class DaFeiYuRenderer {
     }
     ctx.drawImage(img, -t.root.x, -t.root.y);
     ctx.restore();
+    return true;
   }
 
   private drawWhaleTail(
@@ -1727,7 +1730,13 @@ export class DaFeiYuRenderer {
     logicalW: number,
     layer: 'back' | 'front',
   ): void {
-    if (!this.skin.hasTail || this.skin.tail) return;
+    if (!this.skin.hasTail) return;
+    if (this.skin.tail) {
+      // 有贴图尾时默认不画程序鲸尾；但大肥鱼的贴图若还没加载好或加载失败，
+      // 退回程序鲸尾，避免"尾巴凭空消失"。
+      const canFallback = this.skin.id === 'dafeiyu' && !this.tailSpriteDrawn;
+      if (!canFallback) return;
+    }
     const idleCtrlX = rootX + 52;
     const idleCtrlY = rootY - 6;
     // Smoothly wrap around the right hip and sweep over the keyboard deck when slapping far-left keys
