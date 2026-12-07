@@ -1746,35 +1746,62 @@ export class DaFeiYuRenderer {
     // The outer turn stays beyond the right hip. The second arc can then cross
     // the keyboard in full view while the first stays behind the character.
     const mix = (rest: number, strike: number) => rest + (strike - rest) * phase;
-    const turnX = Math.min(layout.logicalW - 16, Math.max(root.x + 139, tip.x + 22));
-    const boardTopY = layout.kbSurfaceY + (turnX - layout.kbCenterX) * Math.tan(layout.kbTiltRad)
-      - layout.kbHeight / (2 * Math.cos(layout.kbTiltRad));
-    // A little slack at rest lets the shaft clear the ends of long hair.
-    const restSag = 32;
-    const turn = {
-      x: mix(root.x + dx * 0.52, turnX),
-      y: mix(root.y + dy * 0.52 + restSag, boardTopY - 3),
-    };
-    const first = {
-      x: root.x + mix(dx * 0.17, 63),
-      y: root.y + mix(dy * 0.17 + restSag * 0.72, -32),
-    };
-    const incoming = {
-      x: turn.x + mix(-dx * 0.17, -3),
-      y: turn.y + mix(-dy * 0.17, -32),
-    };
-    const outgoing = {
-      x: turn.x + mix(dx * 0.17, 3),
-      y: turn.y + mix(dy * 0.17, 32),
-    };
-    const cross = Math.max(0, Math.min(1, (turnX - tip.x) / 150));
-    const second = {
-      x: tip.x + mix(-dx * 0.18, 16 + 60 * cross),
-      y: tip.y + mix(-dy * 0.18 + restSag * 0.70, -30 + 18 * cross),
-    };
+
     const mesh = getSpriteTailMesh(image, config);
-    this.tailPose = poseSpriteTail(mesh, root, first, second, tip, 1 - 0.90 * phase,
-      { point: turn, incoming, outgoing });
+    // 尾巴自身的待机长度（逻辑单位），用来按角色缩放所有弯度
+    const restLen =
+      Math.hypot(config.tip.x - config.root.x, config.tip.y - config.root.y) /
+      config.pixelsPerUnit;
+    const tipDist = Math.hypot(tip.x - root.x, tip.y - root.y);
+
+    // 待机（以及刚松开的一瞬）：不套 S 弯，只给一条轻微弧线，
+    // 保留每个角色原画的尾巴姿态。之前用一个固定的 139px 转点，
+    // 短尾会被甩出去、长尾会被拱成蝎子。
+    if (phase < 0.18) {
+      const c1 = { x: root.x + dx * 0.45, y: root.y + dy * 0.45 + restLen * 0.08 };
+      const c2 = { x: tip.x - dx * 0.18, y: tip.y - dy * 0.18 };
+      this.tailPose = poseSpriteTail(mesh, root, c1, c2, tip, 1);
+    } else {
+      // 拍键：绕到身体右侧再落到键上。转点距离按尾巴长度与目标距离缩放，
+      // 保证任何长度的尾巴都不会被拉成锐角。
+      const turnDist = Math.min(restLen * 0.95, Math.max(70, tipDist * 0.62));
+      const turnX = Math.min(layout.logicalW - 16, root.x + turnDist);
+      const boardTopY =
+        layout.kbSurfaceY +
+        (turnX - layout.kbCenterX) * Math.tan(layout.kbTiltRad) -
+        layout.kbHeight / (2 * Math.cos(layout.kbTiltRad));
+      const restSag = restLen * 0.12;
+      const turn = {
+        x: mix(root.x + dx * 0.52, turnX),
+        y: mix(root.y + dy * 0.52 + restSag, boardTopY - 3),
+      };
+      const first = {
+        x: root.x + mix(dx * 0.17, turnDist * 0.45),
+        y: root.y + mix(dy * 0.17 + restSag * 0.72, -restSag),
+      };
+      const incoming = {
+        x: turn.x + mix(-dx * 0.17, -restSag * 0.25),
+        y: turn.y + mix(-dy * 0.17, -restSag),
+      };
+      const outgoing = {
+        x: turn.x + mix(dx * 0.17, restSag * 0.25),
+        y: turn.y + mix(dy * 0.17, restSag),
+      };
+      // 末端控制点落在「转点→目标」连线上：进攻方向的切线连续，不会出现折角
+      const toTipX = tip.x - turn.x;
+      const toTipY = tip.y - turn.y;
+      const toTipLen = Math.max(1, Math.hypot(toTipX, toTipY));
+      const handle = Math.min(tipDist * 0.35, restLen * 0.4);
+      const second = {
+        x: tip.x - (toTipX / toTipLen) * handle,
+        y: tip.y - (toTipY / toTipLen) * handle,
+      };
+      this.tailPose = poseSpriteTail(mesh, root, first, second, tip, 1 - 0.9 * phase, {
+        point: turn,
+        incoming,
+        outgoing,
+      });
+    }
     drawSpriteTailMesh(ctx, this.tailPose);
     return true;
   }
