@@ -278,6 +278,9 @@ export function drawSpriteTailMesh(
   end = 1,
 ) {
   const { mesh, sections } = pose;
+  // 贴图大幅缩小时默认双线性采样会在边缘产生毛刺（猫尾末端尤其明显）
+  const prevQuality = ctx.imageSmoothingQuality;
+  ctx.imageSmoothingQuality = 'high';
   const from = start <= 0 ? -Infinity : start * mesh.length;
   const to = end >= 1 ? Infinity : end * mesh.length;
   for (let i = 0; i < sections.length; i++) {
@@ -319,4 +322,5 @@ export function drawSpriteTailMesh(
     paint(section.upper, section.lower ? 'upper' : 'all');
     if (section.lower) paint(section.lower, 'lower');
   }
+  ctx.imageSmoothingQuality = prevQuality;
 }
