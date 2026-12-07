@@ -1204,7 +1204,7 @@ export class DaFeiYuRenderer {
     const tipX = tailRoot.x + this.tail.relX;
     const tipY = tailRoot.y + this.tail.relY;
     this.tailSpriteDrawn = this.skin.tail
-      ? this.drawSpriteTail(ctx, 'back', tailRoot, { x: tipX, y: tipY })
+      ? this.drawSpriteTail(ctx, now, 'back', tailRoot)
       : false;
     this.drawWhaleTail(
       ctx,
@@ -1326,7 +1326,7 @@ export class DaFeiYuRenderer {
       const tipX = tailRoot.x + this.tail.relX;
       const tipY = tailRoot.y + this.tail.relY;
       if (this.skin.tail) {
-        this.drawSpriteTail(ctx, 'front', tailRoot, { x: tipX, y: tipY });
+        this.drawSpriteTail(ctx, now, 'front', tailRoot);
       }
       this.drawWhaleTail(
         ctx,
@@ -1682,16 +1682,28 @@ export class DaFeiYuRenderer {
    */
   private drawSpriteTail(
     ctx: CanvasRenderingContext2D,
+    now: number,
     layer: 'back' | 'front',
     anchorPt: { x: number; y: number },
-    tip: { x: number; y: number },
   ): boolean {
     const t = this.skin.tail;
     const img = this.tailImg;
     if (!t || !img || !img.complete || img.naturalWidth === 0) return false;
 
-    // 待机摆动与拍键过渡都已经算进 relX/relY，直接用它作为尾尖
-    if (layer === 'front' && this.tail.phase < 0.12) return false;
+    const phase = this.tail.phase;
+    if (layer === 'front' && phase < 0.12) return false;
+
+    // 待机：按贴图原始比例还原尾尖（根到尖的距离 ÷ 像素比），
+    // 不再借用鲸尾那套与角色无关的偏移。
+    const restX = (t.tip.x - t.root.x) / t.pixelsPerUnit;
+    const restY = (t.tip.y - t.root.y) / t.pixelsPerUnit;
+    const sway = Math.sin(now * 0.0042) * 4;
+    const restTipX = anchorPt.x + restX + sway;
+    const restTipY = anchorPt.y + restY + Math.cos(now * 0.0037) * 3;
+
+    // 拍键：朝按键目标插值
+    const tipX = restTipX + (this.tail.slapTargetX - restTipX) * phase;
+    const tipY = restTipY + (this.tail.slapTargetY - restTipY) * phase;
 
     const vx = t.tip.x - t.root.x;
     const vy = t.tip.y - t.root.y;
@@ -1699,21 +1711,16 @@ export class DaFeiYuRenderer {
     if (axisLen < 1) return false;
     const texAng = Math.atan2(vy, vx);
 
-    const wx = tip.x - anchorPt.x;
-    const wy = tip.y - anchorPt.y;
+    const wx = tipX - anchorPt.x;
+    const wy = tipY - anchorPt.y;
     const wlen = Math.max(1, Math.hypot(wx, wy));
     const targetAng = Math.atan2(wy, wx);
 
     ctx.save();
-    ctx.globalAlpha = layer === 'front' ? Math.min(1, this.tail.phase * 1.5) : 1;
     ctx.translate(anchorPt.x, anchorPt.y);
     ctx.rotate(targetAng - texAng);
+    // 沿轴按目标距离缩放（长度自适应），垂直按像素比缩放（粗细不变）
     ctx.scale(wlen / axisLen, 1 / t.pixelsPerUnit);
-    if (layer === 'front') {
-      ctx.beginPath();
-      ctx.rect(axisLen - t.rigidTipPx, -img.naturalHeight, t.rigidTipPx, img.naturalHeight * 2);
-      ctx.clip();
-    }
     ctx.drawImage(img, -t.root.x, -t.root.y);
     ctx.restore();
     return true;
