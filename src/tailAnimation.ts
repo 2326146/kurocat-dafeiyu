@@ -60,10 +60,11 @@ export class TailAnimPlayer {
 
   get aimWeight(): number {
     let p = 0;
-    if (this.segment === 'lift') p = (this.frame + 1) / 8;
-    if (this.segment === 'strike') p = Math.min(1, (this.frame + 5) / 8);
+    // 抬尾阶段就要基本对准目标，否则身体一歪尾巴就跟着歪走
+    if (this.segment === 'lift') p = (this.frame + 2) / 4;
+    if (this.segment === 'strike') p = Math.min(1, (this.frame + 3) / 5);
     if (this.segment === 'settle') p = (6 - this.frame) / 7;
-    return p * p * (3 - 2 * p);
+    return Math.max(0, Math.min(1, p * p * (3 - 2 * p)));
   }
 
   reset(): void {

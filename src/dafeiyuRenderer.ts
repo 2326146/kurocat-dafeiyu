@@ -291,7 +291,8 @@ export const SKIN_GPT_DRAGON: HumanoidSkin = {
     tip: { x: 551, y: 102 },
     contact: { x: 537, y: 309 },
     logicalScale: 0.225,
-    fps: 24,
+    // 24fps 时抬尾+拍下要 500ms，观感偏慢；提到 30fps 约 400ms
+    fps: 30,
   },
   tail: {
     url: dragonTailUrl,
@@ -1840,16 +1841,23 @@ export class DaFeiYuRenderer {
     if (!player || !img) return;
     const { root, contact, logicalScale, canvas } = player.config;
     const anchor = this.tailAnchor(g);
-    const targetAngle = Math.atan2(
-      this.tail.slapTargetY + layout.kbSurfaceY - layout.kbCenterY - anchor.y,
-      this.tail.slapTargetX - anchor.x,
-    ) - Math.atan2(contact.y - root.y, contact.x - root.x);
+    const targetX = this.tail.slapTargetX;
+    const targetY = this.tail.slapTargetY + layout.kbSurfaceY - layout.kbCenterY;
+    const targetAngle =
+      Math.atan2(targetY - anchor.y, targetX - anchor.x) -
+      Math.atan2(contact.y - root.y, contact.x - root.x);
+    // 尾巴长度固定，键远够不着就会拍空。按「到目标的距离 ÷ 尾巴够得着的半径」
+    // 缩放整帧，让触键点正好落在键帽上；限制在 0.8~1.7 倍，避免夸张变形。
+    const reach = Math.hypot(contact.x - root.x, contact.y - root.y) * logicalScale;
+    const dist = Math.hypot(targetX - anchor.x, targetY - anchor.y);
+    const want = player.aimWeight > 0.02 ? Math.min(1.7, Math.max(0.8, dist / reach)) : 1;
+    const scaleAdj = 1 + (want - 1) * player.aimWeight;
     const rest = this.bodyTilt + 0.175;
     ctx.save();
     if (front) layout.clipKeyboardSurface(ctx);
     ctx.translate(anchor.x, anchor.y);
     ctx.rotate(rest + (targetAngle - rest) * player.aimWeight);
-    ctx.scale(logicalScale, logicalScale);
+    ctx.scale(logicalScale * scaleAdj, logicalScale * scaleAdj);
     // Even if the character leans over the keyboard, the attachment cannot enter the front pass.
     const from = front ? Math.round(root.x + (contact.x - root.x) * 0.38) : 0;
     ctx.drawImage(img, from, 0, canvas.w - from, canvas.h,
