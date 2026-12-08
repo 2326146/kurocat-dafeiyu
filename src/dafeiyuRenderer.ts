@@ -156,6 +156,13 @@ export interface HumanoidSkin {
   noteColor: string;
   /** 耳机上的点缀色 */
   headphoneAccent: string;
+  /** 程序化尾巴配色与形状（给了就用函数画，优先级最高） */
+  tailStyle?: {
+    bodyTop: string;
+    bodyBottom: string;
+    outline: string;
+    baseRadius: number;
+  };
   /** 逐帧动画尾巴。给了就用动画播放，优先级高于贴图尾 */
   tailAnim?: TailAnimAnchors;
   /**
@@ -285,14 +292,11 @@ export const SKIN_GPT_DRAGON: HumanoidSkin = {
   noteColor: '#c9a8f0',
   headphoneAccent: '#ab91ce',
   chatAnchor: { x: 198, y: 90 },
-  tailAnim: {
-    canvas: { w: 640, h: 383 },
-    root: { x: 48, y: 195 },
-    tip: { x: 551, y: 102 },
-    contact: { x: 537, y: 309 },
-    logicalScale: 0.225,
-    // 24fps 时抬尾+拍下要 500ms，观感偏慢；提到 30fps 约 400ms
-    fps: 30,
+  tailStyle: {
+    bodyTop: '#fbf8ff',
+    bodyBottom: '#d9cbe8',
+    outline: '#8d7a99',
+    baseRadius: 6.5,
   },
   tail: {
     url: dragonTailUrl,
@@ -1296,7 +1300,7 @@ export class DaFeiYuRenderer {
       this.tailAnim.update(animDt, this.tailAnimKey !== null);
       this.drawTailAnimFrame(ctx, g, layout, false);
     }
-    this.tailSpriteDrawn = this.skin.tail && !this.tailAnim
+    this.tailSpriteDrawn = this.skin.tail && !this.tailAnim && !this.skin.tailStyle
       ? this.drawSpriteTail(ctx, now, 'back', layout)
       : false;
     this.drawWhaleTail(
@@ -1458,7 +1462,19 @@ export class DaFeiYuRenderer {
 
     // 2) Only draw the arching front half & fluke of the whale tail in foreground while slapping a key,
     // keeping the waist root strictly behind her body & keyboard bezel!
-    if (this.tailAnim) {
+    if (this.skin.tailStyle) {
+      if (this.tail.phase > 0.08) {
+        const anchorPt = this.tailAnchor(g);
+        const tipPt = {
+          x: anchorPt.x + this.tail.relX,
+          y: anchorPt.y + this.tail.relY,
+        };
+        ctx.save();
+        layout.clipKeyboardSurface(ctx);
+        this.drawProceduralTail(ctx, anchorPt, tipPt, this.tail.phase);
+        ctx.restore();
+      }
+    } else if (this.tailAnim) {
       if (this.tailAnim.overKeyboard) this.drawTailAnimFrame(ctx, g, layout, true);
     } else if (this.tail.phase > 0 && this.tailSpriteDrawn) {
       this.drawSpriteTail(ctx, now, 'front', layout);
@@ -1902,6 +1918,77 @@ export class DaFeiYuRenderer {
     }
     drawSpriteTailMesh(ctx, this.tailPose);
     return true;
+  }
+
+  /**
+   * 程序化尾巴：沿二次贝塞尔生成带状轮廓，按弧长收细，圆头收尾。
+   * 与动画帧相比，它的形状由几何直接决定，不会因为缩放或旋转穿透键盘边框。
+   */
+  private drawProceduralTail(
+    ctx: CanvasRenderingContext2D,
+    root: { x: number; y: number },
+    tip: { x: number; y: number },
+    phase: number,
+  ): void {
+    const style = this.skin.tailStyle;
+    if (!style) return;
+    const dx = tip.x - root.x;
+    const dy = tip.y - root.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 4) return;
+
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    // 待机向上拱起，拍键时压平并略微下弯
+    const bow = (1 - phase) * 30 + phase * -6;
+    const ctrl = {
+      x: (root.x + tip.x) / 2 + nx * bow,
+      y: (root.y + tip.y) / 2 + ny * bow,
+    };
+
+    const steps = 20;
+    const left: Array<{ x: number; y: number }> = [];
+    const right: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const omt = 1 - t;
+      const x = omt * omt * root.x + 2 * omt * t * ctrl.x + t * t * tip.x;
+      const y = omt * omt * root.y + 2 * omt * t * ctrl.y + t * t * tip.y;
+      const tx = 2 * omt * (ctrl.x - root.x) + 2 * t * (tip.x - ctrl.x);
+      const ty = 2 * omt * (ctrl.y - root.y) + 2 * t * (tip.y - ctrl.y);
+      const len = Math.max(0.001, Math.hypot(tx, ty));
+      const px = -ty / len;
+      const py = tx / len;
+      const grow = t < 0.12 ? 0.55 + (t / 0.12) * 0.45 : 1 - ((t - 0.12) / 0.88) * 0.7;
+      const r = style.baseRadius * grow;
+      left.push({ x: x + px * r, y: y + py * r });
+      right.push({ x: x - px * r, y: y - py * r });
+    }
+
+    const grad = ctx.createLinearGradient(root.x, root.y - 24, tip.x, tip.y + 24);
+    grad.addColorStop(0, style.bodyTop);
+    grad.addColorStop(1, style.bodyBottom);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(left[0].x, left[0].y);
+    for (const pt of left) ctx.lineTo(pt.x, pt.y);
+    for (let i = right.length - 1; i >= 0; i--) ctx.lineTo(right[i].x, right[i].y);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = style.outline;
+    ctx.stroke();
+
+    // 圆润的尾梢
+    const tipR = style.baseRadius * 0.42;
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, tipR, 0, Math.PI * 2);
+    ctx.fillStyle = style.bodyBottom;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawWhaleTail(
