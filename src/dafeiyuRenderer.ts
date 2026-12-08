@@ -367,6 +367,8 @@ export class DaFeiYuRenderer {
   private tailAnim: TailAnimPlayer | null = null;
   /** 上一帧时间戳，用于给动画播放器算 dt */
   private lastAnimNow = 0;
+  /** 当前把尾巴派出去的那个键；松开它才收回尾巴 */
+  private tailAnimKey: number | null = null;
   /** 前景与背后共用本帧已生成的贴图尾姿态。 */
   private tailSpriteDrawn = false;
   private tailPose: SpriteTailPose | null = null;
@@ -554,7 +556,7 @@ export class DaFeiYuRenderer {
   public triggerTailPreview(pt: { x: number; y: number }, layout: DaFeiYuLayout): void {
     if (layout.privacyMode) return;
     const now = performance.now();
-    if (this.tailAnim) { this.startPaintedStrike(pt, layout, now); return; }
+    if (this.tailAnim) { this.startPaintedStrike(-1, pt, layout, now); return; }
     this.lastKeyGazeAt = now;
     this.lastKeyPtX = pt.x;
     this.lastKeyPtY = pt.y;
@@ -595,7 +597,7 @@ export class DaFeiYuRenderer {
     const isLeftSide = pt.x < layout.kbCenterX - 2;
 
     if (useTail && this.tailAnim) {
-      this.startPaintedStrike(pt, layout, now);
+      this.startPaintedStrike(vk, pt, layout, now);
       return;
     }
     if (useTail) {
@@ -650,6 +652,7 @@ export class DaFeiYuRenderer {
   }
 
   public onKeyUp(vk: number): void {
+    if (this.tailAnimKey === vk) this.tailAnimKey = null;
     const now = performance.now();
     this.leftHand.heldVks.delete(vk);
     this.rightHand.heldVks.delete(vk);
@@ -1289,7 +1292,7 @@ export class DaFeiYuRenderer {
     if (this.tailAnim) {
       const animDt = this.lastAnimNow ? Math.min(64, now - this.lastAnimNow) : 16;
       this.lastAnimNow = now;
-      this.tailAnim.update(animDt);
+      this.tailAnim.update(animDt, this.tailAnimKey !== null);
       this.drawTailAnimFrame(ctx, g, layout, false);
     }
     this.tailSpriteDrawn = this.skin.tail && !this.tailAnim
@@ -1808,7 +1811,12 @@ export class DaFeiYuRenderer {
     ctx.restore();
   }
 
-  private startPaintedStrike(pt: { x: number; y: number }, layout: DaFeiYuLayout, now: number): void {
+  private startPaintedStrike(
+    vk: number,
+    pt: { x: number; y: number },
+    layout: DaFeiYuLayout,
+    now: number,
+  ): void {
     const player = this.tailAnim;
     if (!player) return;
     const { root, contact, logicalScale } = player.config;
@@ -1828,6 +1836,7 @@ export class DaFeiYuRenderer {
     if (player.trigger()) {
       this.tail.slapTargetX = pt.x;
       this.tail.slapTargetY = pt.y;
+      this.tailAnimKey = vk >= 0 ? vk : null;
     }
   }
 

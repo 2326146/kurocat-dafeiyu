@@ -78,12 +78,29 @@ export class TailAnimPlayer {
     return true;
   }
 
-  update(dtMs: number): void {
+  private holding = false;
+
+  /**
+   * @param holding 是否还按着那个键。按住时拍到键面就停住，
+   *                松开后才接着播 settle，回到待机。
+   */
+  update(dtMs: number, holding = false): void {
+    this.holding = holding;
     const frameMs = 1000 / this.config.fps;
     this.acc += Math.max(0, dtMs);
     while (this.acc >= frameMs) {
       this.acc -= frameMs;
-      if (++this.frame < this.sets[this.segment].length) continue;
+      const len = this.sets[this.segment].length;
+      const atEnd = this.frame >= len - 1;
+      // 拍在键面上，只要还按着就停在这一帧
+      if (atEnd && this.segment === 'strike' && this.holding) {
+        this.frame = len - 1;
+        continue;
+      }
+      if (!atEnd) {
+        this.frame++;
+        continue;
+      }
       this.frame = 0;
       if (this.segment === 'lift') this.segment = 'strike';
       else if (this.segment === 'strike') this.segment = 'settle';
