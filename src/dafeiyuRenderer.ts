@@ -1,4 +1,4 @@
-import { drawSpriteTailMesh, getSpriteTailMesh, poseSpriteTail, type SpriteTailPose } from './spriteTailMesh';
+import { drawSpriteTailMesh, getSpriteTailMesh, posePaintedTail, poseTailOnSpine, type SpriteTailPose } from './spriteTailMesh';
 import idleUrl from './assets/dafeiyu/notail_idle.png';
 // 眨眼用的立绘是从 idle 重新合成出来的：只替换眼睛区域的像素，
 // 脸颊、腮红、嘴角、明暗都保持 idle 原样，整图切换也不会「变脸」。
@@ -173,7 +173,15 @@ export interface HumanoidSkin {
     bodyAnchor: { x: number; y: number };
     /** 待机时的接触点，使用同一立绘坐标，可伸到立绘右侧。 */
     restTip: { x: number; y: number };
-  };
+  } & ({
+    /** 待机保留原画的轮廓，拍键时才展开。 */
+    paintedRest: true;
+  } | {
+    paintedRest?: false;
+    bend: number;
+    wave: number;
+    shaftWidth: number;
+  });
   /** 袖子与手的配色 */
   sleeve: {
     top: string;
@@ -241,16 +249,24 @@ export const SKIN_GROK: HumanoidSkin = {
     url: grokTailUrl,
     root: { x: 29, y: 183 },
     tip: { x: 413, y: 51 },
-    pixelsPerUnit: 4.3,
-    rigidTipPx: 80,
-    bodyAnchor: { x: 125.44, y: 218.23 },
-    restTip: { x: 292, y: 128 },
+    pixelsPerUnit: 3.8,
+    rigidTipPx: 72,
+    bodyAnchor: { x: 146, y: 220 },
+    restTip: { x: 286, y: 158 },
+    bend: 10,
+    wave: -21,
+    shaftWidth: 1.22,
   },
   sleeve: {
     top: '#493340', mid: '#35252e', bottom: '#251922',
-    outline: '#231c25', paw: '#f7e7df', pawOutline: '#99797c',
+    outline: '#231c25', paw: '#fff3ea', pawOutline: '#99797c',
   },
 };
+
+const DRAGON_WING_WINDOWS = [
+  [[0, 174], [58, 174], [58, 217], [0, 253]],
+  [[166, 174], [224, 174], [224, 253], [166, 217]],
+] as const;
 
 export const SKIN_GPT_DRAGON: HumanoidSkin = {
   id: 'gpt_dragon',
@@ -268,12 +284,13 @@ export const SKIN_GPT_DRAGON: HumanoidSkin = {
   chatAnchor: { x: 198, y: 90 },
   tail: {
     url: dragonTailUrl,
-    root: { x: 22, y: 145 },
-    tip: { x: 430, y: 51 },
-    pixelsPerUnit: 4,
-    rigidTipPx: 80,
-    bodyAnchor: { x: 125.44, y: 218.23 },
-    restTip: { x: 292, y: 128 },
+    root: { x: 27, y: 208 },
+    tip: { x: 582, y: 18 },
+    pixelsPerUnit: 4.9,
+    rigidTipPx: 84,
+    bodyAnchor: { x: 148, y: 194 },
+    restTip: { x: 251, y: 191 },
+    paintedRest: true,
   },
   sleeve: {
     top: '#f6f2fa', mid: '#e5dcec', bottom: '#c5b4d6',
@@ -297,12 +314,13 @@ export const SKIN_GEMINI_CAT: HumanoidSkin = {
   chatAnchor: { x: 198, y: 90 },
   tail: {
     url: catTailUrl,
-    root: { x: 43, y: 334 },
-    tip: { x: 395, y: 82 },
-    pixelsPerUnit: 5.4,
-    rigidTipPx: 100,
-    bodyAnchor: { x: 125.44, y: 218.23 },
-    restTip: { x: 292, y: 128 },
+    root: { x: 62, y: 90 },
+    tip: { x: 571, y: 250 },
+    pixelsPerUnit: 4.4,
+    rigidTipPx: 70,
+    bodyAnchor: { x: 166, y: 200 },
+    restTip: { x: 270, y: 231 },
+    paintedRest: true,
   },
   sleeve: {
     top: '#51447e', mid: '#362b67', bottom: '#2d2256',
@@ -904,12 +922,12 @@ export class DaFeiYuRenderer {
       const idleOffY = restWorld.y - tailRoot.y + Math.cos(now * wagSpeed) * 3;
       const surfaceOffY = slapOffY + layout.kbSurfaceY - layout.kbCenterY;
       const v = 1 - phase;
-      const sideX = Math.min(layout.logicalW - 14 - tailRoot.x, Math.max(140, slapOffX + 18));
+      const sideX = Math.min(layout.logicalW - 14 - tailRoot.x, Math.max(idleOffX * 0.96, slapOffX + 10));
       const edgeOffY = layout.kbSurfaceY - layout.kbHeight / 2 - tailRoot.y;
       targetRelX = v ** 3 * idleOffX + 3 * v * v * phase * idleOffX
         + 3 * v * phase * phase * sideX + phase ** 3 * slapOffX;
-      targetRelY = v ** 3 * idleOffY + 3 * v * v * phase * (edgeOffY + 12)
-        + 3 * v * phase * phase * (surfaceOffY + 32) + phase ** 3 * surfaceOffY;
+      targetRelY = v ** 3 * idleOffY + 3 * v * v * phase * (edgeOffY + 7)
+        + 3 * v * phase * phase * (surfaceOffY + 19) + phase ** 3 * surfaceOffY;
       if (!this.tail.initialized) tLerp = 1;
     } else {
       // The classic fluke supplies the curvature itself. Its contact point
@@ -1269,13 +1287,32 @@ export class DaFeiYuRenderer {
 
     const img = this.sprites[exprKey] || this.sprites.idle;
     if (img && img.complete && img.naturalWidth > 0) {
+      const stretchX = 1 + this.bodyBob * 0.022;
+      const stretchY = 1 - this.bodyBob * 0.018;
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, 0, layout.logicalW, layout.kbCenterY - layout.kbHeight * 0.36);
+      if (this.skin.id === 'gpt_dragon') {
+        // Add only the two outer wings, in their moving sprite coordinates, to the fixed desk clip.
+        // The tapered lower edges run through the transparent gaps between the wing tips and skirt.
+        const pivotY = 1 - g.pivotOff / g.drawH;
+        const wingPoint = (x: number, y: number) => g.spritePointToWorld(
+          0.5 + (x / 224 - 0.5) * stretchX,
+          pivotY + (y / 278 - pivotY) * stretchY,
+        );
+        for (const corners of DRAGON_WING_WINDOWS) {
+          corners.forEach(([x, y], i) => {
+            const p = wingPoint(x, y);
+            if (i === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          });
+          ctx.closePath();
+        }
+      }
       ctx.clip();
       ctx.translate(g.charCenterX, g.pivotY);
       ctx.rotate(this.bodyTilt);
-      ctx.scale(1 + this.bodyBob * 0.022, 1 - this.bodyBob * 0.018);
+      ctx.scale(stretchX, stretchY);
       ctx.drawImage(img, -g.drawW * 0.5, -g.drawH + g.pivotOff, g.drawW, g.drawH);
 
       // Live2D eye gaze toward mouse/keyboard when eyes are open
@@ -1329,6 +1366,30 @@ export class DaFeiYuRenderer {
         ctx.restore();
       }
       ctx.restore();
+    }
+
+    // While reaching, the tail rounds the lower costume before crossing the
+    // keyboard. Paint that short bridge here so the cap does not cut the tail off.
+    if (this.tailSpriteDrawn && this.tailPose && this.tail.phase > 0) {
+      const tip = this.tailPose.stations[this.tailPose.stations.length - 1];
+      const edge = layout.kbSurfaceY - layout.kbHeight / 2;
+      const forward = Math.max(0, Math.min(1, (tip.y - edge + 20) / 24));
+      if (forward > 0) {
+        ctx.save();
+        ctx.globalAlpha *= forward * forward * (3 - 2 * forward);
+        const hemY = this.skin.tail?.paintedRest ? Math.max(tailRoot.y + 8, edge - 6) : tailRoot.y + 8;
+        ctx.beginPath();
+        ctx.moveTo(-2, hemY + 17);
+        ctx.lineTo(tailRoot.x - 32, hemY + 17);
+        ctx.quadraticCurveTo(tailRoot.x, hemY + 16, tailRoot.x + 16, hemY - 6);
+        ctx.lineTo(layout.logicalW + 2, hemY - 6);
+        ctx.lineTo(layout.logicalW + 2, layout.kbCenterY + layout.kbHeight);
+        ctx.lineTo(-2, layout.kbCenterY + layout.kbHeight);
+        ctx.closePath();
+        ctx.clip();
+        drawSpriteTailMesh(ctx, this.tailPose);
+        ctx.restore();
+      }
     }
   }
 
@@ -1726,8 +1787,8 @@ export class DaFeiYuRenderer {
       if (!this.tailPose) return false;
       ctx.save();
       layout.clipKeyboardSurface(ctx);
-      // The proximal portion belongs behind the waist, even when projected onto the desk.
-      drawSpriteTailMesh(ctx, this.tailPose, 0.32);
+      // Only the portion that crosses the physical key surface can cover a key.
+      drawSpriteTailMesh(ctx, this.tailPose);
       ctx.restore();
       return true;
     }
@@ -1743,64 +1804,13 @@ export class DaFeiYuRenderer {
     const dy = this.tail.relY;
     const tip = { x: root.x + dx, y: root.y + dy };
     const phase = this.tail.phase;
-    // The outer turn stays beyond the right hip. The second arc can then cross
-    // the keyboard in full view while the first stays behind the character.
-    const mix = (rest: number, strike: number) => rest + (strike - rest) * phase;
-
     const mesh = getSpriteTailMesh(image, config);
-    // 尾巴自身的待机长度（逻辑单位），用来按角色缩放所有弯度
-    const restLen =
-      Math.hypot(config.tip.x - config.root.x, config.tip.y - config.root.y) /
-      config.pixelsPerUnit;
-    const tipDist = Math.hypot(tip.x - root.x, tip.y - root.y);
-
-    // 待机（以及刚松开的一瞬）：不套 S 弯，只给一条轻微弧线，
-    // 保留每个角色原画的尾巴姿态。之前用一个固定的 139px 转点，
-    // 短尾会被甩出去、长尾会被拱成蝎子。
-    if (phase < 0.18) {
-      const c1 = { x: root.x + dx * 0.45, y: root.y + dy * 0.45 + restLen * 0.08 };
-      const c2 = { x: tip.x - dx * 0.18, y: tip.y - dy * 0.18 };
-      this.tailPose = poseSpriteTail(mesh, root, c1, c2, tip, 1);
+    if (config.paintedRest) {
+      this.tailPose = posePaintedTail(mesh, root, tip, phase, Math.sin(now * 0.0027) * 2);
     } else {
-      // 拍键：绕到身体右侧再落到键上。转点距离按尾巴长度与目标距离缩放，
-      // 保证任何长度的尾巴都不会被拉成锐角。
-      const turnDist = Math.min(restLen * 0.95, Math.max(70, tipDist * 0.62));
-      const turnX = Math.min(layout.logicalW - 16, root.x + turnDist);
-      const boardTopY =
-        layout.kbSurfaceY +
-        (turnX - layout.kbCenterX) * Math.tan(layout.kbTiltRad) -
-        layout.kbHeight / (2 * Math.cos(layout.kbTiltRad));
-      const restSag = restLen * 0.12;
-      const turn = {
-        x: mix(root.x + dx * 0.52, turnX),
-        y: mix(root.y + dy * 0.52 + restSag, boardTopY - 3),
-      };
-      const first = {
-        x: root.x + mix(dx * 0.17, turnDist * 0.45),
-        y: root.y + mix(dy * 0.17 + restSag * 0.72, -restSag),
-      };
-      const incoming = {
-        x: turn.x + mix(-dx * 0.17, -restSag * 0.25),
-        y: turn.y + mix(-dy * 0.17, -restSag),
-      };
-      const outgoing = {
-        x: turn.x + mix(dx * 0.17, restSag * 0.25),
-        y: turn.y + mix(dy * 0.17, restSag),
-      };
-      // 末端控制点落在「转点→目标」连线上：进攻方向的切线连续，不会出现折角
-      const toTipX = tip.x - turn.x;
-      const toTipY = tip.y - turn.y;
-      const toTipLen = Math.max(1, Math.hypot(toTipX, toTipY));
-      const handle = Math.min(tipDist * 0.35, restLen * 0.4);
-      const second = {
-        x: tip.x - (toTipX / toTipLen) * handle,
-        y: tip.y - (toTipY / toTipLen) * handle,
-      };
-      this.tailPose = poseSpriteTail(mesh, root, first, second, tip, 1 - 0.9 * phase, {
-        point: turn,
-        incoming,
-        outgoing,
-      });
+      const wave = config.wave * (1 + 0.1 * Math.sin(now * 0.0034)) * (1 - 0.34 * phase);
+      const bend = config.bend * (1 - 0.28 * phase);
+      this.tailPose = poseTailOnSpine(mesh, root, tip, bend, wave, config.shaftWidth);
     }
     drawSpriteTailMesh(ctx, this.tailPose);
     return true;

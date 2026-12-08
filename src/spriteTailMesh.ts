@@ -114,9 +114,20 @@ export function getSpriteTailMesh(image: HTMLImageElement, config: TailTexture):
   const strips = Math.max(12, Math.min(40, Math.ceil(joint / 12)));
   const edges = Array.from({ length: strips + 1 }, (_, index) => joint * index / strips);
   edges.push(length);
+  // Average over adjacent columns so individual fur tufts do not steer the spine.
+  const radius = Math.max(2, Math.round(joint / strips * 1.5));
   const centers = edges.map(x => {
-    const column = Math.max(0, Math.min(atlas.width - 1, Math.round(x - origin.x)));
-    return centerY[column];
+    const column = Math.round(x - origin.x);
+    let sum = 0;
+    let weights = 0;
+    for (let dx = -radius; dx <= radius; dx++) {
+      const at = column + dx;
+      if (at < 0 || at >= atlas.width || columnBottom[at] < 0) continue;
+      const weight = radius + 1 - Math.abs(dx);
+      sum += centerY[at] * weight;
+      weights += weight;
+    }
+    return weights ? sum / weights : 0;
   });
   // Keep the registered root and contact in the public centerline.
   centers[0] = 0;
@@ -147,126 +158,210 @@ export function getSpriteTailMesh(image: HTMLImageElement, config: TailTexture):
   return mesh;
 }
 
-function unit(x: number, y: number, fallback: Point): Point {
-  const length = Math.hypot(x, y);
-  return length > 1e-5 ? { x: x / length, y: y / length } : fallback;
+function smoothstep(t: number): number {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u * (3 - 2 * u);
 }
 
-/** Build once and share between behind-body and over-keyboard passes. */
-export function poseSpriteTail(
+/** Bend the flexible length only. Positive bend and the first lobe of the wave face down. */
+export function poseTailOnSpine(
   mesh: TailMesh,
   root: Point,
-  control1: Point,
-  control2: Point,
   tip: Point,
-  sourceCurve = 1,
-  via?: { point: Point; incoming: Point; outgoing: Point },
+  bendOffset: number,
+  waveOffset: number,
+  shaftWidthScale = 1,
 ): SpriteTailPose {
-  const scale = 1 / mesh.pixelsPerUnit;
-  const chord = unit(tip.x - root.x, tip.y - root.y, { x: 1, y: 0 });
-  const end = unit(tip.x - control2.x, tip.y - control2.y, chord);
-  // Reserve the terminal segment before distributing the shaft along its cubic.
-  const rigidLength = (mesh.length - mesh.joint) * scale;
-  const joint = { x: tip.x - end.x * rigidLength, y: tip.y - end.y * rigidLength };
-  const handle = Math.max(1, Math.hypot(tip.x - control2.x, tip.y - control2.y) - rigidLength);
-  const shaftControl = { x: joint.x - handle * end.x, y: joint.y - handle * end.y };
-
-  type Cubic = [Point, Point, Point, Point];
-  const curves: Cubic[] = via
-    ? [[root, control1, via.incoming, via.point], [via.point, via.outgoing, shaftControl, joint]]
-    : [[root, control1, shaftControl, joint]];
-  const bezier = (position: number, tangent = false): Point => {
-    const scaled = position * curves.length;
-    const index = Math.min(curves.length - 1, Math.floor(scaled));
-    const [p0, p1, p2, p3] = curves[index];
-    const u = scaled - index;
-    const v = 1 - u;
-    if (tangent) {
-      return unit(
-        v * v * (p1.x - p0.x) + 2 * v * u * (p2.x - p1.x) + u * u * (p3.x - p2.x),
-        v * v * (p1.y - p0.y) + 2 * v * u * (p2.y - p1.y) + u * u * (p3.y - p2.y),
-        end,
-      );
-    }
-    const w0 = v * v * v;
-    const w1 = 3 * v * v * u;
-    const w2 = 3 * v * u * u;
-    const w3 = u * u * u;
-    return {
-      x: w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x,
-      y: w0 * p0.y + w1 * p1.y + w2 * p2.y + w3 * p3.y,
-    };
-  };
-  const steps = 48 * curves.length;
-  const arc = new Float64Array(steps + 1);
-  let prev = root;
-  for (let i = 1; i <= steps; i++) {
-    const p = bezier(i / steps);
-    arc[i] = arc[i - 1] + Math.hypot(p.x - prev.x, p.y - prev.y);
-    prev = p;
+  const dx = tip.x - root.x;
+  const dy = tip.y - root.y;
+  const distance = Math.hypot(dx, dy);
+  const chord = distance ? { x: dx / distance, y: dy / distance } : { x: 1, y: 0 };
+  const down = { x: -chord.y, y: chord.x };
+  if (!distance) {
+    const stations = mesh.edges.map(x => ({ ...root, t: x / mesh.length, normal: down }));
+    return { mesh, stations, sections: [] };
   }
 
-  let index = 1;
-  const stations = mesh.edges.map((x, i): Station => {
-    if (x >= mesh.joint) {
-      const p = x === mesh.length ? tip : joint;
-      const offset = mesh.centers[i] * scale;
-      return {
-        t: x / mesh.length,
-        x: p.x - end.y * offset,
-        y: p.y + end.x * offset,
-        normal: { x: -end.y, y: end.x },
-      };
+  // Align the *painted* joint-to-contact vector with the end of the path. On a
+  // curved texture the joint's ink can sit well away from the atlas x axis.
+  const jointIndex = mesh.edges.length - 2;
+  const tipPixels = mesh.length - mesh.joint;
+  const jointCenter = mesh.centers[jointIndex];
+  const rigidPixels = Math.hypot(tipPixels, jointCenter);
+  const cos = tipPixels / rigidPixels;
+  const sin = -jointCenter / rigidPixels;
+  const axis = { x: chord.x * cos - down.x * sin, y: chord.y * cos - down.y * sin };
+  const normal = { x: chord.x * sin + down.x * cos, y: chord.y * sin + down.y * cos };
+  const scale = Math.min(1 / mesh.pixelsPerUnit, distance / (2 * rigidPixels));
+  const span = distance - rigidPixels * scale;
+  const direction = down.y / Math.hypot(down.y, 0.12);
+  const bend = direction * Math.max(-span * 0.32, Math.min(span * 0.32, bendOffset));
+  const wave = direction * Math.max(-span * 0.21, Math.min(span * 0.21, waveOffset));
+
+  // Compress the flexible width gently at exceptionally short reaches. The rigid
+  // contact stays uniform in both axes and retains the complete original silhouette.
+  const shortReach = Math.min(1, Math.sqrt(2 * span / (mesh.joint * scale)));
+  const width = Math.max(0.3, Math.min(2.5, shaftWidthScale)) * shortReach;
+  const sourceSlope = (jointCenter - mesh.centers[jointIndex - 1])
+    / (mesh.joint - mesh.edges[jointIndex - 1]);
+  const endSpeed = Math.max(0.3, cos + sin * sourceSlope);
+  const joinSlope = Math.max(-0.7, Math.min(0.7, (cos * sourceSlope - sin) / endSpeed));
+  const endRate = scale * endSpeed;
+  const power = Math.max(5, 2 * endRate * mesh.joint / span);
+  const linearSpan = (power * span - endRate * mesh.joint) / (power - 1);
+  const lengths: number[] = [];
+  const bends: number[] = [];
+  const scales: number[] = [];
+  let bendGain = 1;
+  for (let i = 0; i < mesh.edges.length; i++) {
+    const x = mesh.edges[i];
+    let along: number;
+    let offset: number;
+    let across: number;
+    if (i >= jointIndex) {
+      along = i === jointIndex ? span : distance;
+      offset = 0;
+      across = scale;
+    } else {
+      const t = x / mesh.joint;
+      along = linearSpan * t + (span - linearSpan) * Math.pow(t, power);
+      const u = along / span;
+      const bell = Math.sin(Math.PI * u) ** 2;
+      // A short collar inherits the painted tangent, but never copies the large
+      // sideways displacement of the original shaft onto a compressed pose.
+      offset = bell * (bend + 1.3 * wave * Math.sin(2 * Math.PI * u))
+        + joinSlope * (along - span) * smoothstep((u - 0.83) / 0.17);
+      across = scale * (1 + (width - 1) * (1 - smoothstep((t - 0.74) / 0.26)));
     }
-    const fraction = x / mesh.joint;
-    const distance = fraction * arc[steps];
-    while (index < steps && arc[index] < distance) index++;
-    const part = (distance - arc[index - 1]) / (arc[index] - arc[index - 1] || 1);
-    const t = (index - 1 + part) / steps;
-    const mid = bezier(t);
-    const dir = bezier(t, true);
-    // Retain the painted bend at rest. For a striking pose fade toward the driven
-    // spine in the middle, keeping the root anchor and the rigid join continuous.
-    const fade = Math.min(1, fraction / 0.12, (1 - fraction) / 0.30);
-    const gain = 1 - (1 - sourceCurve) * fade * fade * (3 - 2 * fade);
-    const offset = mesh.centers[i] * scale * gain;
+    if (i > 0) {
+      // An oblique terminal joint rotates the common texture axes. Limit curvature
+      // only when an adjacent pair of cross-sections would otherwise change order.
+      const adverse = (offset - bends[i - 1]) * sin;
+      if (adverse > 0) {
+        bendGain = Math.min(bendGain, 0.5 * cos * (along - lengths[i - 1]) / adverse);
+      }
+    }
+    lengths.push(along);
+    bends.push(offset);
+    scales.push(across);
+  }
+
+  const offsets: number[] = [];
+  const stations = mesh.edges.map((x, i): Station => {
+    const along = lengths[i];
+    const offset = bends[i] * bendGain;
+    offsets.push(sin * along + cos * offset - mesh.centers[i] * scales[i]);
     return {
+      x: root.x + chord.x * along + down.x * offset,
+      y: root.y + chord.y * along + down.y * offset,
       t: x / mesh.length,
-      x: mid.x - dir.y * offset,
-      y: mid.y + dir.x * offset,
-      normal: { x: -dir.y, y: dir.x },
+      normal,
     };
   });
+
+  // All ink on a source cross-section keeps the same axial coordinate. Parallel
+  // cross-sections with strictly increasing axial distances cannot fold over or
+  // cross, even for a broad furry texture at the inflection of an S-shaped pose.
   const sections = mesh.sections.map((section, i): PaintedSection => {
-    const start = stations[i];
-    const end = stations[i + 1];
     const left = mesh.edges[i];
     const right = mesh.edges[i + 1];
-    const width = right - left;
-    // The two affine triangles share precisely the same cross-section with the
-    // neighbouring band. This matters on tight turns, especially for a furry tail.
-    const makeTransform = (y: number, normal: Point): StripTransform => {
-      const startOffset = (y - mesh.centers[i]) * scale;
-      const endOffset = (y - mesh.centers[i + 1]) * scale;
-      const leftX = start.x + startOffset * start.normal.x;
-      const leftY = start.y + startOffset * start.normal.y;
-      const rightX = end.x + endOffset * end.normal.x;
-      const rightY = end.y + endOffset * end.normal.y;
-      const xx = (rightX - leftX) / width;
-      const xy = (rightY - leftY) / width;
-      const yx = normal.x * scale;
-      const yy = normal.y * scale;
+    const delta = right - left;
+    const first = stations[i];
+    const next = stations[i + 1];
+    const along = ((next.x - first.x) * axis.x + (next.y - first.y) * axis.y) / delta;
+    const leftX = first.x - normal.x * mesh.centers[i] * scales[i];
+    const leftY = first.y - normal.y * mesh.centers[i] * scales[i];
+    // The upper triangle uses the right edge's transverse scale; the lower uses
+    // the left's. Both maps agree along their shared diagonal and band boundaries.
+    const matrix = (sourceY: number, transverseScale: number): StripTransform => {
+      const across = (offsets[i + 1] - offsets[i] + sourceY * (scales[i + 1] - scales[i])) / delta;
+      const xx = axis.x * along + normal.x * across;
+      const xy = axis.y * along + normal.y * across;
+      const yx = normal.x * transverseScale;
+      const yy = normal.y * transverseScale;
       return {
         xx, xy, yx, yy,
-        tx: leftX - left * xx - y * yx,
-        ty: leftY - left * xy - y * yy,
+        tx: leftX - left * xx + sourceY * normal.x * (scales[i] - transverseScale),
+        ty: leftY - left * xy + sourceY * normal.y * (scales[i] - transverseScale),
       };
     };
-    const upper = makeTransform(section.top, end.normal);
-    const parallel = Math.hypot(start.normal.x - end.normal.x, start.normal.y - end.normal.y) < 0.002;
-    const lower = parallel ? undefined : makeTransform(section.bottom, start.normal);
+    const upper = matrix(section.top, scales[i + 1]);
+    const lower = scales[i] === scales[i + 1] ? undefined : matrix(section.bottom, scales[i]);
     return { ...section, left, right, upper, lower };
   });
+  return { mesh, stations, sections };
+}
+
+/** Preserve the illustrated resting silhouette. A reach straightens its flexible
+ * middle and rotates the rigid, painted tip into the direction of contact. */
+export function posePaintedTail(
+  mesh: TailMesh, root: Point, tip: Point, phase: number, sway: number,
+): SpriteTailPose {
+  const dx = tip.x - root.x;
+  const dy = tip.y - root.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance < 0.001) return poseTailOnSpine(mesh, root, root, 0, 0);
+
+  const reach = smoothstep(phase);
+  const jointIndex = mesh.edges.length - 2;
+  const tipPixels = mesh.length - mesh.joint;
+  const tipAngle = Math.atan2(-mesh.centers[jointIndex], tipPixels);
+  const turn = reach * tipAngle * 0.38;
+  const axisAngle = Math.atan2(dy, dx) - turn;
+  const axis = { x: Math.cos(axisAngle), y: Math.sin(axisAngle) };
+  const normal = { x: -axis.y, y: axis.x };
+  const endX = distance * Math.cos(turn);
+  const endY = distance * Math.sin(turn);
+  const restScale = distance / mesh.length;
+  const strikeScale = Math.min(1 / mesh.pixelsPerUnit, endX / (2 * tipPixels));
+  const scale = restScale + (strikeScale - restScale) * reach;
+  const flexLength = endX - tipPixels * scale;
+  const jointY = endY + mesh.centers[jointIndex] * scale;
+  const sections: PaintedSection[] = [];
+  const stations: Station[] = [];
+  const power = Math.max(4, 2 * scale * mesh.joint / flexLength);
+  const linear = (power * flexLength - scale * mesh.joint) / (power - 1);
+  const pressArc = -Math.min(flexLength * 0.17, 20) * normal.y / Math.hypot(normal.y, 0.16);
+  let lastX = 0;
+  let lastShift = 0;
+
+  for (let i = 0; i < mesh.edges.length; i++) {
+    const sourceX = mesh.edges[i];
+    const u = Math.min(1, sourceX / mesh.joint);
+    // Join the rigid tip at its own longitudinal scale. The positive axial
+    // derivative keeps adjacent cross-sections ordered even at the nearest key.
+    const x = i > jointIndex ? endX : linear * u + (flexLength - linear) * u ** power;
+    // The terminal band undergoes one exact similarity transform. Across the
+    // flexible bands only the painted centreline shifts; the fur/scales keep their width.
+    const yPainted = mesh.centers[i] * scale;
+    const drift = Math.sin(Math.PI * u) ** 2;
+    const shift = i >= jointIndex ? endY : (1 - reach) * endY * smoothstep(u)
+      + reach * (jointY * smoothstep(u) - yPainted + drift * pressArc)
+      + (1 - reach) * drift * sway;
+    stations.push({
+      x: root.x + axis.x * x + normal.x * (shift + yPainted),
+      y: root.y + axis.y * x + normal.y * (shift + yPainted),
+      t: sourceX / mesh.length, normal,
+    });
+    if (i) {
+      const left = mesh.edges[i - 1];
+      const delta = sourceX - left;
+      const along = (x - lastX) / delta;
+      const across = (shift - lastShift) / delta;
+      const xx = axis.x * along + normal.x * across;
+      const xy = axis.y * along + normal.y * across;
+      sections.push({
+        ...mesh.sections[i - 1], left, right: sourceX,
+        upper: {
+          xx, xy, yx: normal.x * scale, yy: normal.y * scale,
+          tx: root.x + axis.x * lastX + normal.x * lastShift - xx * left,
+          ty: root.y + axis.y * lastX + normal.y * lastShift - xy * left,
+        },
+      });
+    }
+    lastX = x;
+    lastShift = shift;
+  }
   return { mesh, stations, sections };
 }
 
