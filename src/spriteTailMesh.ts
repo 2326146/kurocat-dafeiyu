@@ -49,6 +49,7 @@ interface PaintedSection extends Section {
 
 export interface SpriteTailPose {
   mesh: TailMesh;
+  atlas?: HTMLCanvasElement;
   stations: Station[];
   sections: PaintedSection[];
 }
@@ -292,6 +293,128 @@ export function poseTailOnSpine(
   return { mesh, stations, sections };
 }
 
+/** The spade turns as a single piece. Only the thin leather between the waist
+ * and its base follows the two tangent-matched curves. */
+export function poseSpadeTail(
+  mesh: TailMesh, root: Point, tip: Point, phase: number, sway: number,
+): SpriteTailPose {
+  const joint = mesh.edges.length - 2;
+  const scale = 1 / mesh.pixelsPerUnit;
+  const press = smoothstep(phase);
+  const dx = tip.x - root.x;
+  const tipAngle = -1.15 + 0.065 * sway * (1 - press)
+    + press * (2.53 - 0.38 * Math.tanh(dx / 75));
+  const tipRotation = tipAngle - Math.atan2(-mesh.centers[joint], mesh.length - mesh.joint);
+  const cos = Math.cos(tipRotation), sin = Math.sin(tipRotation);
+  const endX = (mesh.joint - mesh.length) * scale, endY = mesh.centers[joint] * scale;
+  const base = { x: tip.x + cos * endX - sin * endY, y: tip.y + sin * endX + cos * endY };
+  const baseDx = base.x - root.x, baseDy = base.y - root.y;
+  const hipClearance = 30 + 12 * (1 - Math.tanh(baseDx / 70));
+  const middle = {
+    x: root.x + baseDx * 0.56 + hipClearance * press,
+    y: root.y + baseDy * 0.46 - 14 * press,
+  };
+  // A shared handle gives the S a continuous tangent through the inflection.
+  const handle = { x: baseDx * 0.17, y: baseDy * 0.30 - 9 };
+  const sourceTangent = Math.atan2(mesh.centers[joint] - mesh.centers[joint - 1],
+    mesh.joint - mesh.edges[joint - 1]);
+  const arrival = tipRotation + sourceTangent;
+  const lead = Math.min(30, Math.hypot(baseDx, baseDy) * 0.26);
+  function cubic(a: Point, b: Point, c: Point, d: Point, t: number): Point {
+    const u = 1 - t;
+    return { x: u ** 3 * a.x + 3 * u * u * t * b.x + 3 * u * t * t * c.x + t ** 3 * d.x,
+      y: u ** 3 * a.y + 3 * u * u * t * b.y + 3 * u * t * t * c.y + t ** 3 * d.y };
+  }
+  const startHandle = { x: root.x + 38, y: root.y + 22 - 24 * press };
+  const midIn = { x: middle.x - handle.x, y: middle.y - handle.y };
+  const midOut = { x: middle.x + handle.x, y: middle.y + handle.y };
+  const endHandle = { x: base.x - lead * Math.cos(arrival), y: base.y - lead * Math.sin(arrival) };
+  const stations = mesh.edges.map((x, i) => {
+    const t = x / mesh.joint;
+    const point = i > joint ? tip : t < 0.55
+      ? cubic(root, startHandle, midIn, middle, t / 0.55)
+      : cubic(middle, midOut, endHandle, base, (t - 0.55) / 0.45);
+    return { ...point, t: x / mesh.length, normal: { x: -sin, y: cos } };
+  });
+  const sections = mesh.sections.map((section, i) => {
+    const a = stations[i], b = stations[i + 1];
+    const left = mesh.edges[i], right = mesh.edges[i + 1], step = right - left;
+    const slope = (mesh.centers[i + 1] - mesh.centers[i]) / step;
+    const rotation = i === joint ? tipRotation
+      : Math.atan2(b.y - a.y, b.x - a.x) - Math.atan(slope);
+    const yx = -Math.sin(rotation) * scale, yy = Math.cos(rotation) * scale;
+    const xx = (b.x - a.x) / step - yx * slope, xy = (b.y - a.y) / step - yy * slope;
+    a.normal = { x: -Math.sin(rotation), y: Math.cos(rotation) };
+    return { ...section, left, right, upper: { xx, xy, yx, yy,
+      tx: a.x - left * xx - mesh.centers[i] * yx, ty: a.y - left * xy - mesh.centers[i] * yy } };
+  });
+  return { mesh, stations, sections };
+}
+
+const catPressAtlases = new WeakMap<TailMesh, { canvas: HTMLCanvasElement; step: number }>();
+
+/** Lay down the raised lock of fur on Gemini's outer bend as she presses.
+ * Coordinates are in the rotated root-to-tip atlas of her painted tail. */
+function catPressAtlas(mesh: TailMesh, reach: number): HTMLCanvasElement {
+  const step = Math.round(reach * 64);
+  if (!step) return mesh.atlas;
+  let saved = catPressAtlases.get(mesh);
+  if (!saved) {
+    const canvas = document.createElement('canvas');
+    canvas.width = mesh.atlas.width;
+    canvas.height = mesh.atlas.height;
+    canvas.getContext('2d')!.drawImage(mesh.atlas, 0, 0);
+    saved = { canvas, step: -1 };
+    catPressAtlases.set(mesh, saved);
+  }
+  if (saved.step === step) return saved.canvas;
+  const ctx = saved.canvas.getContext('2d')!;
+  const x = 200 - mesh.origin.x, y = -245 - mesh.origin.y;
+  ctx.clearRect(x, y, 172, 220);
+  ctx.save();
+  ctx.translate(-mesh.origin.x, -mesh.origin.y);
+  const lift = 42 * (1 - step / 64);
+  ctx.translate(0, -lift);
+  const back = new Path2D();
+  back.moveTo(200, -38);
+  back.bezierCurveTo(254, -47, 302, -183, 372, -202);
+  const inside = new Path2D(back);
+  inside.lineTo(372, 25);
+  inside.lineTo(200, 25);
+  inside.closePath();
+  ctx.save();
+  ctx.clip(inside);
+  ctx.drawImage(mesh.atlas, x, y, 172, 220, 200, -245 + lift, 172, 220);
+  ctx.restore();
+  ctx.globalCompositeOperation = 'source-atop';
+  ctx.strokeStyle = '#302047';
+  ctx.lineWidth = 5;
+  ctx.stroke(back);
+  ctx.restore();
+  saved.step = step;
+  return saved.canvas;
+}
+
+// The pressed silhouette has a folded-down tuft. Measure that texture once,
+// including subpixel edge coverage, so oblique source slices carry the right width.
+const catSliceWidths = new WeakMap<TailMesh, number[]>();
+function pressedSliceWidths(mesh: TailMesh): number[] {
+  const cached = catSliceWidths.get(mesh);
+  if (cached) return cached;
+  const atlas = catPressAtlas(mesh, 1);
+  const { data } = atlas.getContext('2d')!.getImageData(0, 0, atlas.width, atlas.height);
+  const widths = mesh.edges.map(edge => {
+    const x = Math.round(edge - mesh.origin.x);
+    let coverage = 0;
+    for (let y = 0; y < atlas.height; y++) {
+      for (let dx = -2; dx <= 2; dx++) coverage += data[4 * (y * atlas.width + x + dx) + 3];
+    }
+    return Math.max(1, coverage / (5 * 255));
+  });
+  catSliceWidths.set(mesh, widths);
+  return widths;
+}
+
 /** Preserve the illustrated resting silhouette. A reach straightens its flexible
  * middle and rotates the rigid, painted tip into the direction of contact. */
 export function posePaintedTail(
@@ -306,7 +429,7 @@ export function posePaintedTail(
   const jointIndex = mesh.edges.length - 2;
   const tipPixels = mesh.length - mesh.joint;
   const tipAngle = Math.atan2(-mesh.centers[jointIndex], tipPixels);
-  const turn = reach * tipAngle * 0.38;
+  const turn = reach * tipAngle * 0.18;
   const axisAngle = Math.atan2(dy, dx) - turn;
   const axis = { x: Math.cos(axisAngle), y: Math.sin(axisAngle) };
   const normal = { x: -axis.y, y: axis.x };
@@ -316,14 +439,15 @@ export function posePaintedTail(
   const strikeScale = Math.min(1 / mesh.pixelsPerUnit, endX / (2 * tipPixels));
   const scale = restScale + (strikeScale - restScale) * reach;
   const flexLength = endX - tipPixels * scale;
-  const jointY = endY + mesh.centers[jointIndex] * scale;
   const sections: PaintedSection[] = [];
   const stations: Station[] = [];
   const power = Math.max(4, 2 * scale * mesh.joint / flexLength);
   const linear = (power * flexLength - scale * mesh.joint) / (power - 1);
-  const pressArc = -Math.min(flexLength * 0.17, 20) * normal.y / Math.hypot(normal.y, 0.16);
-  let lastX = 0;
-  let lastShift = 0;
+  // As the tail reaches back across the body, keep the middle bowed out on
+  // the hip side. The shoulder of the curve leads and the tuft curls in last.
+  const hipBow = -Math.min(flexLength * 0.4, 36) * Math.max(0, axis.y);
+  const axial: number[] = [];
+  const shifts: number[] = [];
 
   for (let i = 0; i < mesh.edges.length; i++) {
     const sourceX = mesh.edges[i];
@@ -335,34 +459,63 @@ export function posePaintedTail(
     // flexible bands only the painted centreline shifts; the fur/scales keep their width.
     const yPainted = mesh.centers[i] * scale;
     const drift = Math.sin(Math.PI * u) ** 2;
-    const shift = i >= jointIndex ? endY : (1 - reach) * endY * smoothstep(u)
-      + reach * (jointY * smoothstep(u) - yPainted + drift * pressArc)
+    // Keep the two opposing bends of the painted cat tail while the tuft lands.
+    // The correction vanishes at the joint so its silhouette stays intact.
+    const paintedBend = mesh.centers[jointIndex] * scale * smoothstep(u) - yPainted;
+    const shift = i >= jointIndex ? endY : endY * smoothstep(u)
+      + reach * (0.24 * paintedBend + drift * hipBow)
       + (1 - reach) * drift * sway;
     stations.push({
       x: root.x + axis.x * x + normal.x * (shift + yPainted),
       y: root.y + axis.y * x + normal.y * (shift + yPainted),
       t: sourceX / mesh.length, normal,
     });
-    if (i) {
-      const left = mesh.edges[i - 1];
-      const delta = sourceX - left;
-      const along = (x - lastX) / delta;
-      const across = (shift - lastShift) / delta;
-      const xx = axis.x * along + normal.x * across;
-      const xy = axis.y * along + normal.y * across;
-      sections.push({
-        ...mesh.sections[i - 1], left, right: sourceX,
-        upper: {
-          xx, xy, yx: normal.x * scale, yy: normal.y * scale,
-          tx: root.x + axis.x * lastX + normal.x * lastShift - xx * left,
-          ty: root.y + axis.y * lastX + normal.y * lastShift - xy * left,
-        },
-      });
-    }
-    lastX = x;
-    lastShift = shift;
+    axial.push(x);
+    shifts.push(shift);
   }
-  return { mesh, stations, sections };
+
+  const widths = reach ? pressedSliceWidths(mesh) : null;
+  const rawScales = stations.map((_, i) => {
+    if (!widths || i === 0 || i >= jointIndex) return scale;
+    const previous = stations[i - 1], next = stations[i + 1];
+    const vx = next.x - previous.x, vy = next.y - previous.y;
+    const speed = Math.max(0.001, Math.hypot(vx, vy));
+    // Slices stay parallel so adjacent bands cannot fold across one another.
+    // Their apparent width is the projection onto the spine's local normal.
+    const projection = Math.max(0.35, (vx * axis.x + vy * axis.y) / speed);
+    const targetScale = 22 / (widths[i] * projection);
+    const u = mesh.edges[i] / mesh.joint;
+    const blend = reach * smoothstep(u / 0.12) * smoothstep((1 - u) / 0.14);
+    return scale + (targetScale - scale) * blend;
+  });
+  // Average neighbouring corrections over the shaft; individual fur points
+  // should not steer the outline or leave ridges between texture bands.
+  const scales = rawScales.map((v, i) => {
+    if (!widths || i < 2 || i + 2 >= jointIndex) return v;
+    return (rawScales[i - 2] + 4 * rawScales[i - 1] + 6 * v + 4 * rawScales[i + 1] + rawScales[i + 2]) / 16;
+  });
+  for (let i = 0; i < mesh.sections.length; i++) {
+    const section = mesh.sections[i];
+    const left = mesh.edges[i], right = mesh.edges[i + 1];
+    const delta = right - left;
+    const along = (axial[i + 1] - axial[i]) / delta;
+    const a = scales[i], b = scales[i + 1];
+    // Scale around each painted centre, keeping both triangles on the same seam.
+    const offset = shifts[i] + mesh.centers[i] * (scale - a);
+    const nextOffset = shifts[i + 1] + mesh.centers[i + 1] * (scale - b);
+    const matrix = (height: number, transverse: number): StripTransform => {
+      const skew = (nextOffset - offset + height * (b - a)) / delta;
+      const xx = axis.x * along + normal.x * skew;
+      const xy = axis.y * along + normal.y * skew;
+      const base = offset + height * (a - transverse);
+      return { xx, xy, yx: normal.x * transverse, yy: normal.y * transverse,
+        tx: root.x + axis.x * axial[i] + normal.x * base - xx * left,
+        ty: root.y + axis.y * axial[i] + normal.y * base - xy * left };
+    };
+    sections.push({ ...section, left, right, upper: matrix(section.top, b),
+      lower: a === b ? undefined : matrix(section.bottom, a) });
+  }
+  return { mesh, atlas: catPressAtlas(mesh, reach), stations, sections };
 }
 
 /** start/end use source-axis fractions, allowing precisely the same pose across both layers. */
@@ -408,7 +561,7 @@ export function drawSpriteTailMesh(
         ctx.clip();
       }
       ctx.drawImage(
-        mesh.atlas,
+        pose.atlas ?? mesh.atlas,
         x - mesh.origin.x, section.top - mesh.origin.y, right - x, height,
         x, section.top, right - x, height,
       );

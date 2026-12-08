@@ -1,5 +1,4 @@
-import { drawSpriteTailMesh, getSpriteTailMesh, posePaintedTail, poseTailOnSpine, type SpriteTailPose } from './spriteTailMesh';
-import { TailAnimPlayer, type TailAnimAnchors } from './tailAnimation';
+import { drawSpriteTailMesh, getSpriteTailMesh, posePaintedTail, poseSpadeTail, type SpriteTailPose } from './spriteTailMesh';
 import idleUrl from './assets/dafeiyu/notail_idle.png';
 // 眨眼用的立绘是从 idle 重新合成出来的：只替换眼睛区域的像素，
 // 脸颊、腮红、嘴角、明暗都保持 idle 原样，整图切换也不会「变脸」。
@@ -23,7 +22,6 @@ import dragonBlinkUrl from './assets/gpt_dragon/blink.png';
 import dragonShyUrl from './assets/gpt_dragon/shy.png';
 import dragonHappyUrl from './assets/gpt_dragon/happy.png';
 import dragonAngryUrl from './assets/gpt_dragon/angry.png';
-import dragonTailUrl from './assets/gpt_dragon/tail.png';
 import catIdleUrl from './assets/gemini_cat/idle.png';
 import catBlinkUrl from './assets/gemini_cat/blink.png';
 import catShyUrl from './assets/gemini_cat/shy.png';
@@ -40,7 +38,7 @@ export interface DaFeiYuLayout {
   kbCenterX: number;
   kbCenterY: number;
   kbSurfaceY: number;
-  clipKeyboardSurface: (ctx: CanvasRenderingContext2D) => void;
+  clipKeyboardSurface: (ctx: CanvasRenderingContext2D, includeBezel?: boolean) => void;
   kbWidth: number;
   kbHeight: number;
   kbTiltRad: number;
@@ -162,9 +160,10 @@ export interface HumanoidSkin {
     bodyBottom: string;
     outline: string;
     baseRadius: number;
+    bodyAnchor: { x: number; y: number };
+    restTip: { x: number; y: number };
+    maxReach: number;
   };
-  /** 逐帧动画尾巴。给了就用动画播放，优先级高于贴图尾 */
-  tailAnim?: TailAnimAnchors;
   /**
    * 贴图尾巴。给了就画贴图尾（Grok、后续的龙娘/猫娘）；
    * 没给则沿用大肥鱼的程序化鲸尾。
@@ -183,15 +182,10 @@ export interface HumanoidSkin {
     bodyAnchor: { x: number; y: number };
     /** 待机时的接触点，使用同一立绘坐标，可伸到立绘右侧。 */
     restTip: { x: number; y: number };
-  } & ({
-    /** 待机保留原画的轮廓，拍键时才展开。 */
-    paintedRest: true;
-  } | {
-    paintedRest?: false;
-    bend: number;
-    wave: number;
-    shaftWidth: number;
-  });
+    profile: 'cat' | 'spade';
+    maxReach: number;
+    maxAcrossBody: number;
+  };
   /** 袖子与手的配色 */
   sleeve: {
     top: string;
@@ -261,11 +255,11 @@ export const SKIN_GROK: HumanoidSkin = {
     tip: { x: 413, y: 51 },
     pixelsPerUnit: 3.8,
     rigidTipPx: 72,
-    bodyAnchor: { x: 146, y: 220 },
-    restTip: { x: 286, y: 158 },
-    bend: 10,
-    wave: -21,
-    shaftWidth: 1.22,
+    bodyAnchor: { x: 155, y: 209 },
+    restTip: { x: 278, y: 156 },
+    profile: 'spade',
+    maxReach: 162,
+    maxAcrossBody: 62,
   },
   sleeve: {
     top: '#493340', mid: '#35252e', bottom: '#251922',
@@ -296,17 +290,10 @@ export const SKIN_GPT_DRAGON: HumanoidSkin = {
     bodyTop: '#fbf8ff',
     bodyBottom: '#d9cbe8',
     outline: '#8d7a99',
-    baseRadius: 6.5,
-  },
-  tail: {
-    url: dragonTailUrl,
-    root: { x: 27, y: 208 },
-    tip: { x: 582, y: 18 },
-    pixelsPerUnit: 4.9,
-    rigidTipPx: 84,
-    bodyAnchor: { x: 148, y: 194 },
-    restTip: { x: 251, y: 191 },
-    paintedRest: true,
+    baseRadius: 18.5,
+    bodyAnchor: { x: 158, y: 195 },
+    restTip: { x: 268, y: 183 },
+    maxReach: 151,
   },
   sleeve: {
     top: '#f6f2fa', mid: '#e5dcec', bottom: '#c5b4d6',
@@ -336,7 +323,9 @@ export const SKIN_GEMINI_CAT: HumanoidSkin = {
     rigidTipPx: 70,
     bodyAnchor: { x: 166, y: 200 },
     restTip: { x: 270, y: 231 },
-    paintedRest: true,
+    profile: 'cat',
+    maxReach: 146,
+    maxAcrossBody: 52,
   },
   sleeve: {
     top: '#51447e', mid: '#362b67', bottom: '#2d2256',
@@ -368,14 +357,10 @@ export class DaFeiYuRenderer {
   private headphoneLayer: HTMLCanvasElement | null = null;
   /** 贴图尾巴的图片（按皮肤加载） */
   private tailImg: HTMLImageElement | null = null;
-  /** 逐帧动画尾巴的播放器（按皮肤创建） */
-  private tailAnim: TailAnimPlayer | null = null;
-  /** 上一帧时间戳，用于给动画播放器算 dt */
-  private lastAnimNow = 0;
-  /** 当前把尾巴派出去的那个键；松开它才收回尾巴 */
-  private tailAnimKey: number | null = null;
   /** 前景与背后共用本帧已生成的贴图尾姿态。 */
   private tailSpriteDrawn = false;
+  private airTap: { x: number; y: number; at: number } | null = null;
+  private airAngle = 0;
   private tailPose: SpriteTailPose | null = null;
 
   private lastKeyAt = -10000;
@@ -509,7 +494,6 @@ export class DaFeiYuRenderer {
     this.hairBangsAttempted = false;
     this.headphoneLayer = null;
     this.loadSkinTail(skin);
-    this.tailAnim = skin.tailAnim ? new TailAnimPlayer(skin.tailAnim) : null;
   }
 
   public getSkinId(): 'dafeiyu' | 'claude' | 'grok' | 'gpt_dragon' | 'gemini_cat' {
@@ -517,8 +501,8 @@ export class DaFeiYuRenderer {
   }
 
   public resetTailMotion(): void {
-    this.tailAnim?.reset();
-    this.lastAnimNow = 0;
+    this.airTap = null;
+    this.airAngle = 0;
     this.tailPose = null;
     this.tailSpriteDrawn = false;
     this.tail.initialized = false;
@@ -561,7 +545,7 @@ export class DaFeiYuRenderer {
   public triggerTailPreview(pt: { x: number; y: number }, layout: DaFeiYuLayout): void {
     if (layout.privacyMode) return;
     const now = performance.now();
-    if (this.tailAnim) { this.startPaintedStrike(-1, pt, layout, now); return; }
+    if (this.startAirTapIfDistant(pt, layout, now)) return;
     this.lastKeyGazeAt = now;
     this.lastKeyPtX = pt.x;
     this.lastKeyPtY = pt.y;
@@ -601,10 +585,7 @@ export class DaFeiYuRenderer {
     const mouseBusy = layout.mouseLeft || layout.mouseRight || now - layout.mouseActiveAt < 900;
     const isLeftSide = pt.x < layout.kbCenterX - 2;
 
-    if (useTail && this.tailAnim) {
-      this.startPaintedStrike(vk, pt, layout, now);
-      return;
-    }
+    if (useTail && this.startAirTapIfDistant(pt, layout, now)) return;
     if (useTail) {
       // Animated ocean-blue whale tail slap onto any configured/smart key!
       this.tail.slapAt = now;
@@ -657,7 +638,6 @@ export class DaFeiYuRenderer {
   }
 
   public onKeyUp(vk: number): void {
-    if (this.tailAnimKey === vk) this.tailAnimKey = null;
     const now = performance.now();
     this.leftHand.heldVks.delete(vk);
     this.rightHand.heldVks.delete(vk);
@@ -924,30 +904,58 @@ export class DaFeiYuRenderer {
           : 0.0042;
     const idleWag = Math.sin(now * wagSpeed) * (isHappy ? 0.34 : 0.16 + this.typingHeat * 0.16);
     const tailAge = Math.max(0, now - this.tail.slapAt);
+    const tailGeometry = this.skin.tailStyle ?? this.skin.tail;
     const holdingSlap =
       !layout.privacyMode &&
       (this.tail.heldVks.size > 0 || (this.tail.slapAt > 0 && tailAge < 260));
     let targetPhase = 0;
     if (holdingSlap) {
       targetPhase = Math.min(1, tailAge / 65);
-      if (this.skin.tail) targetPhase = Math.max(this.tail.phase, targetPhase);
+      if (tailGeometry) targetPhase = Math.max(this.tail.phase, targetPhase);
     } else if (!layout.privacyMode && this.tail.slapAt > 0) {
       const holdEnd = Math.max(this.tail.slapAt + 260, this.tail.releaseAt);
       const retElapsed = Math.max(0, now - holdEnd);
       targetPhase = Math.max(0, 1 - retElapsed / 220);
     }
+    const spriteTail = this.skin.tail;
+    let flick = 0;
+    if (spriteTail && this.airTap) {
+      const age = now - this.airTap.at;
+      if (age >= 330 || layout.privacyMode) this.airTap = null;
+      else flick = Math.max(0, Math.min(1, age / 85, (330 - age) / 165));
+    }
+    targetPhase = Math.max(targetPhase, flick);
     this.tail.phase += (targetPhase - this.tail.phase) * (1 - Math.exp(-34 * dt));
     if (this.tail.phase < 0.002 && targetPhase === 0) this.tail.phase = 0;
 
-    const slapOffX = this.tail.slapTargetX - tailRoot.x;
-    const slapOffY = this.tail.slapTargetY - tailRoot.y;
+    let slapOffX = this.tail.slapTargetX - tailRoot.x;
+    let slapOffY = this.tail.slapTargetY - tailRoot.y;
+    if (spriteTail) {
+      // Finish returning towards the last flick target even after its timer expires.
+      // When another key is held, blend back towards that key instead.
+      if (this.airTap) {
+        const weight = this.tail.heldVks.size ? flick : 1;
+        slapOffX += (this.airTap.x - tailRoot.x - slapOffX) * weight;
+        slapOffY += (this.airTap.y - tailRoot.y - slapOffY) * weight;
+      }
+      // Allow the small recoil of the torso after key-down. A held nearby key
+      // stays under the tail tip while the pet settles into its typing pose.
+      const recoilRoom = this.tail.heldVks.size && !this.airTap ? 14 : 0;
+      slapOffX = Math.max(-spriteTail.maxAcrossBody - recoilRoom, slapOffX);
+      const length = Math.hypot(slapOffX, slapOffY);
+      const reach = spriteTail.maxReach + recoilRoom;
+      if (length > reach) {
+        slapOffX *= reach / length;
+        slapOffY *= reach / length;
+      }
+    }
     const phase = this.tail.phase;
     let targetRelX: number;
     let targetRelY: number;
     let tLerp = 1 - Math.exp(-36 * dt);
 
-    if (this.skin.tail) {
-      const rest = this.skin.tail.restTip;
+    if (tailGeometry) {
+      const rest = tailGeometry.restTip;
       const restWorld = gTail.spritePointToWorld(rest.x / 224, rest.y / 278);
       const idleOffX = Math.min(layout.logicalW - 14, restWorld.x) - tailRoot.x + Math.sin(now * wagSpeed) * 4;
       const idleOffY = restWorld.y - tailRoot.y + Math.cos(now * wagSpeed) * 3;
@@ -968,6 +976,27 @@ export class DaFeiYuRenderer {
       const idleOffY = -36 + Math.cos(now * wagSpeed * 1.15) * 7;
       targetRelX = idleOffX + (slapOffX - idleOffX) * phase;
       targetRelY = idleOffY + (slapOffY - idleOffY) * phase;
+    }
+    const style = this.skin.tailStyle;
+    if (style) {
+      const factor = Math.min(1, style.maxReach / Math.max(1, Math.hypot(targetRelX, targetRelY)));
+      targetRelX *= factor;
+      targetRelY *= factor;
+      if (this.airTap && now - this.airTap.at >= 235) this.airTap = null;
+      let turn = 0;
+      if (this.airTap) {
+        const toward = Math.atan2(this.airTap.y - tailRoot.y, this.airTap.x - tailRoot.x);
+        // Swing low enough to read in front of the desk even for a distant side key.
+        const length = Math.max(1, Math.hypot(targetRelX, targetRelY));
+        const clearance = layout.kbSurfaceY - layout.kbHeight / 2 + 18 - tailRoot.y;
+        const minimumDip = Math.asin(Math.max(0, Math.min(.85, clearance / length)));
+        const heading = Math.max(minimumDip, Math.min(Math.PI - minimumDip, toward));
+        const angle = heading - Math.atan2(targetRelY, targetRelX);
+        turn = Math.atan2(Math.sin(angle), Math.cos(angle));
+      }
+      // An air tap swings the existing silhouette around the waist at unit scale.
+      this.airAngle += (turn - this.airAngle) * (1 - Math.exp(-18 * dt));
+      if (!this.airTap && Math.abs(this.airAngle) < .001) this.airAngle = 0;
     }
     this.tail.initialized = true;
     this.tail.relX += (targetRelX - this.tail.relX) * tLerp;
@@ -992,7 +1021,7 @@ export class DaFeiYuRenderer {
   }
 
   private tailAnchor(g: ReturnType<DaFeiYuRenderer['computeGeom']>) {
-    const anchor = this.skin.tail?.bodyAnchor;
+    const anchor = (this.skin.tailStyle ?? this.skin.tail)?.bodyAnchor;
     return anchor ? g.spritePointToWorld(anchor.x / 224, anchor.y / 278) : g.spritePointToWorld(0.56, 0.785);
   }
 
@@ -1294,26 +1323,24 @@ export class DaFeiYuRenderer {
     const tailRoot = this.tailAnchor(g);
     const tipX = tailRoot.x + this.tail.relX;
     const tipY = tailRoot.y + this.tail.relY;
-    if (this.tailAnim) {
-      const animDt = this.lastAnimNow ? Math.min(64, now - this.lastAnimNow) : 16;
-      this.lastAnimNow = now;
-      this.tailAnim.update(animDt, this.tailAnimKey !== null);
-      this.drawTailAnimFrame(ctx, g, layout, false);
+    this.tailSpriteDrawn = false;
+    if (this.skin.tailStyle) {
+      this.drawProceduralTail(ctx, tailRoot, { x: tipX, y: tipY }, this.tail.phase);
+    } else if (this.skin.tail) {
+      this.tailSpriteDrawn = this.drawSpriteTail(ctx, now, 'back', layout);
+    } else {
+      this.drawWhaleTail(
+        ctx,
+        tailRoot.x,
+        tailRoot.y,
+        tipX,
+        tipY,
+        this.tail.phase,
+        this.tail.activeWag,
+        layout.logicalW,
+        'back',
+      );
     }
-    this.tailSpriteDrawn = this.skin.tail && !this.tailAnim && !this.skin.tailStyle
-      ? this.drawSpriteTail(ctx, now, 'back', layout)
-      : false;
-    this.drawWhaleTail(
-      ctx,
-      tailRoot.x,
-      tailRoot.y,
-      tipX,
-      tipY,
-      this.tail.phase,
-      this.tail.activeWag,
-      layout.logicalW,
-      'back',
-    );
 
     let exprKey: 'idle' | 'blink' | 'shy' | 'happy' | 'angry' = 'idle';
     if (layout.privacyMode) exprKey = 'blink';
@@ -1414,7 +1441,7 @@ export class DaFeiYuRenderer {
       if (forward > 0) {
         ctx.save();
         ctx.globalAlpha *= forward * forward * (3 - 2 * forward);
-        const hemY = this.skin.tail?.paintedRest ? Math.max(tailRoot.y + 8, edge - 6) : tailRoot.y + 8;
+        const hemY = Math.max(tailRoot.y + 8, edge - 6);
         ctx.beginPath();
         ctx.moveTo(-2, hemY + 17);
         ctx.lineTo(tailRoot.x - 32, hemY + 17);
@@ -1463,23 +1490,21 @@ export class DaFeiYuRenderer {
     // 2) Only draw the arching front half & fluke of the whale tail in foreground while slapping a key,
     // keeping the waist root strictly behind her body & keyboard bezel!
     if (this.skin.tailStyle) {
-      if (this.tail.phase > 0.08) {
+      if (this.tail.phase > 0.08 || Math.abs(this.airAngle) > 0.015) {
         const anchorPt = this.tailAnchor(g);
         const tipPt = {
           x: anchorPt.x + this.tail.relX,
           y: anchorPt.y + this.tail.relY,
         };
         ctx.save();
-        layout.clipKeyboardSurface(ctx);
+        layout.clipKeyboardSurface(ctx, true);
         this.drawProceduralTail(ctx, anchorPt, tipPt, this.tail.phase);
         ctx.restore();
       }
-    } else if (this.tailAnim) {
-      if (this.tailAnim.overKeyboard) this.drawTailAnimFrame(ctx, g, layout, true);
     } else if (this.tail.phase > 0 && this.tailSpriteDrawn) {
       this.drawSpriteTail(ctx, now, 'front', layout);
     }
-    if (this.tail.phase > 0.12 && !this.tailSpriteDrawn) {
+    if (this.tail.phase > 0.12 && !this.skin.tailStyle && !this.tailSpriteDrawn) {
       const tipX = tailRoot.x + this.tail.relX;
       const tipY = tailRoot.y + this.tail.relY;
       this.drawWhaleTail(
@@ -1828,57 +1853,23 @@ export class DaFeiYuRenderer {
     ctx.restore();
   }
 
-  private startPaintedStrike(
-    vk: number,
-    pt: { x: number; y: number },
-    layout: DaFeiYuLayout,
-    now: number,
-  ): void {
-    const player = this.tailAnim;
-    if (!player) return;
-    // 引擎已经把「这个键归尾巴管」判好了（shouldUseTailForKey），
-    // 这里不该再用角度/半径筛一遍 —— 之前的几何条件把所有键都筛掉了，
-    // 表现就是"尾巴根本不拍"。这里只负责触发与记录目标。
-    void layout;
-    void now;
-    if (player.trigger()) {
+  private startAirTapIfDistant(pt: { x: number; y: number }, layout: DaFeiYuLayout, now: number): boolean {
+    const spriteTail = this.skin.tail;
+    const style = this.skin.tailStyle ?? spriteTail;
+    if (!style) return false;
+    const root = this.tailAnchor(this.computeGeom(now, layout));
+    const dx = pt.x - root.x;
+    const dy = pt.y + layout.kbSurfaceY - layout.kbCenterY - root.y;
+    if (Math.hypot(dx, dy) <= style.maxReach && (!spriteTail || dx >= -spriteTail.maxAcrossBody)) {
+      this.airTap = null;
+      return false;
+    }
+    this.airTap = { ...pt, at: now };
+    if (spriteTail && !this.tail.heldVks.size) {
       this.tail.slapTargetX = pt.x;
       this.tail.slapTargetY = pt.y;
-      this.tailAnimKey = vk >= 0 ? vk : null;
     }
-  }
-
-  private drawTailAnimFrame(
-    ctx: CanvasRenderingContext2D, g: ReturnType<DaFeiYuRenderer['computeGeom']>,
-    layout: DaFeiYuLayout, front: boolean,
-  ): void {
-    const player = this.tailAnim;
-    const img = player?.currentImage();
-    if (!player || !img) return;
-    const { root, contact, logicalScale, canvas } = player.config;
-    const anchor = this.tailAnchor(g);
-    const targetX = this.tail.slapTargetX;
-    const targetY = this.tail.slapTargetY + layout.kbSurfaceY - layout.kbCenterY;
-    const targetAngle =
-      Math.atan2(targetY - anchor.y, targetX - anchor.x) -
-      Math.atan2(contact.y - root.y, contact.x - root.x);
-    // 尾巴长度固定，键远够不着就会拍空。按「到目标的距离 ÷ 尾巴够得着的半径」
-    // 缩放整帧，让触键点正好落在键帽上；限制在 0.8~1.7 倍，避免夸张变形。
-    const reach = Math.hypot(contact.x - root.x, contact.y - root.y) * logicalScale;
-    const dist = Math.hypot(targetX - anchor.x, targetY - anchor.y);
-    const want = player.aimWeight > 0.02 ? Math.min(1.7, Math.max(0.8, dist / reach)) : 1;
-    const scaleAdj = 1 + (want - 1) * player.aimWeight;
-    const rest = this.bodyTilt + 0.175;
-    ctx.save();
-    if (front) layout.clipKeyboardSurface(ctx);
-    ctx.translate(anchor.x, anchor.y);
-    ctx.rotate(rest + (targetAngle - rest) * player.aimWeight);
-    ctx.scale(logicalScale * scaleAdj, logicalScale * scaleAdj);
-    // Even if the character leans over the keyboard, the attachment cannot enter the front pass.
-    const from = front ? Math.round(root.x + (contact.x - root.x) * 0.38) : 0;
-    ctx.drawImage(img, from, 0, canvas.w - from, canvas.h,
-      from - root.x, -root.y, canvas.w - from, canvas.h);
-    ctx.restore();
+    return true;
   }
 
   private drawSpriteTail(
@@ -1890,8 +1881,7 @@ export class DaFeiYuRenderer {
     if (layer === 'front') {
       if (!this.tailPose) return false;
       ctx.save();
-      layout.clipKeyboardSurface(ctx);
-      // Only the portion that crosses the physical key surface can cover a key.
+      layout.clipKeyboardSurface(ctx, true);
       drawSpriteTailMesh(ctx, this.tailPose);
       ctx.restore();
       return true;
@@ -1909,84 +1899,81 @@ export class DaFeiYuRenderer {
     const tip = { x: root.x + dx, y: root.y + dy };
     const phase = this.tail.phase;
     const mesh = getSpriteTailMesh(image, config);
-    if (config.paintedRest) {
+    if (config.profile === 'cat') {
       this.tailPose = posePaintedTail(mesh, root, tip, phase, Math.sin(now * 0.0027) * 2);
     } else {
-      const wave = config.wave * (1 + 0.1 * Math.sin(now * 0.0034)) * (1 - 0.34 * phase);
-      const bend = config.bend * (1 - 0.28 * phase);
-      this.tailPose = poseTailOnSpine(mesh, root, tip, bend, wave, config.shaftWidth);
+      this.tailPose = poseSpadeTail(mesh, root, tip, phase, Math.sin(now * 0.0027));
     }
     drawSpriteTailMesh(ctx, this.tailPose);
     return true;
   }
 
-  /**
-   * 程序化尾巴：沿二次贝塞尔生成带状轮廓，按弧长收细，圆头收尾。
-   * 与动画帧相比，它的形状由几何直接决定，不会因为缩放或旋转穿透键盘边框。
-   */
+  /** 两层共用同一条腰部到接触点的曲线。每段宽度按皮肤设定，独立于键距。 */
   private drawProceduralTail(
-    ctx: CanvasRenderingContext2D,
-    root: { x: number; y: number },
-    tip: { x: number; y: number },
-    phase: number,
+    ctx: CanvasRenderingContext2D, root: { x: number; y: number },
+    tip: { x: number; y: number }, phase: number,
   ): void {
-    const style = this.skin.tailStyle;
-    if (!style) return;
+    const style = this.skin.tailStyle!;
     const dx = tip.x - root.x;
     const dy = tip.y - root.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 4) return;
-
-    const nx = -dy / dist;
-    const ny = dx / dist;
-    // 待机向上拱起，拍键时压平并略微下弯
-    const bow = (1 - phase) * 30 + phase * -6;
-    const ctrl = {
-      x: (root.x + tip.x) / 2 + nx * bow,
-      y: (root.y + tip.y) / 2 + ny * bow,
+    const lift = Math.sin(Math.PI * phase) * 9;
+    // 第一段从裙后绕向身体外侧，末段待机向上卷、拍下时从键帽上方落下。
+    const c1x = 44 + (35 - 75 * Math.max(0, Math.min(1, -dx / 95))) * phase;
+    const c1y = 29 - 24 * phase - lift;
+    const c2x = dx + 3 + 17 * phase;
+    const c2y = dy + 60 - 86 * phase - lift;
+    const at = (t: number, side: number) => {
+      const u = 1 - t;
+      const x = 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * dx;
+      const y = 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * dy;
+      const tx = u * u * c1x + 2 * u * t * (c2x - c1x) + t * t * (dx - c2x);
+      const ty = u * u * c1y + 2 * u * t * (c2y - c1y) + t * t * (dy - c2y);
+      const speed = Math.max(1, Math.hypot(tx,ty));
+      const radius = style.baseRadius * (0.94 + 0.36 * Math.sin(Math.PI*t)) * Math.pow(u, 0.64);
+      return { x: x - side * ty / speed * radius, y: y + side * tx / speed * radius };
     };
-
-    const steps = 20;
-    const left: Array<{ x: number; y: number }> = [];
-    const right: Array<{ x: number; y: number }> = [];
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const omt = 1 - t;
-      const x = omt * omt * root.x + 2 * omt * t * ctrl.x + t * t * tip.x;
-      const y = omt * omt * root.y + 2 * omt * t * ctrl.y + t * t * tip.y;
-      const tx = 2 * omt * (ctrl.x - root.x) + 2 * t * (tip.x - ctrl.x);
-      const ty = 2 * omt * (ctrl.y - root.y) + 2 * t * (tip.y - ctrl.y);
-      const len = Math.max(0.001, Math.hypot(tx, ty));
-      const px = -ty / len;
-      const py = tx / len;
-      const grow = t < 0.12 ? 0.55 + (t / 0.12) * 0.45 : 1 - ((t - 0.12) / 0.88) * 0.7;
-      const r = style.baseRadius * grow;
-      left.push({ x: x + px * r, y: y + py * r });
-      right.push({ x: x - px * r, y: y - py * r });
-    }
-
-    const grad = ctx.createLinearGradient(root.x, root.y - 24, tip.x, tip.y + 24);
-    grad.addColorStop(0, style.bodyTop);
-    grad.addColorStop(1, style.bodyBottom);
-
+    const line = (t: number, side: number) => {
+      const p = at(t,side);
+      ctx.lineTo(p.x,p.y);
+    };
     ctx.save();
+    ctx.translate(root.x,root.y);
+    ctx.rotate(this.airAngle);
     ctx.beginPath();
-    ctx.moveTo(left[0].x, left[0].y);
-    for (const pt of left) ctx.lineTo(pt.x, pt.y);
-    for (let i = right.length - 1; i >= 0; i--) ctx.lineTo(right[i].x, right[i].y);
+    ctx.moveTo(at(0,-1).x,at(0,-1).y);
+    for (let i=1; i<=32; i++) line(i/32,-1);
+    for (let i=31; i>=0; i--) line(i/32,1);
     ctx.closePath();
-    ctx.fillStyle = grad;
+    const fill = ctx.createLinearGradient(0,Math.min(-10,dy-8),0,Math.max(29,dy));
+    fill.addColorStop(0,style.bodyTop);
+    fill.addColorStop(0.53,'#eee8f8');
+    fill.addColorStop(1,style.bodyBottom);
+    ctx.fillStyle = fill;
     ctx.fill();
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.45;
+    ctx.lineJoin = 'round';
     ctx.strokeStyle = style.outline;
     ctx.stroke();
-
-    // 圆润的尾梢
-    const tipR = style.baseRadius * 0.42;
+    ctx.clip();
     ctx.beginPath();
-    ctx.arc(tip.x, tip.y, tipR, 0, Math.PI * 2);
-    ctx.fillStyle = style.bodyBottom;
+    ctx.moveTo(at(0,.56).x,at(0,.56).y);
+    for (let i=1;i<=32;i++) line(i/32,.56);
+    for (let i=31;i>=0;i--) line(i/32,1);
+    ctx.fillStyle='rgba(148,129,185,.15)';
     ctx.fill();
+    ctx.strokeStyle='rgba(146,123,169,.48)';
+    ctx.lineWidth=.72;
+    ctx.beginPath();
+    for (let row = 0; row < 3; row++) {
+      const side=-.83+row*.57;
+      for (let j = 0; j < 9; j++) {
+        const t=(j+(row%2)*.5)/9;
+        if(t+.105>.98) continue;
+        const start=at(t,side), middle=at(t+.056,side+.70), end=at(t+.105,side+.04);
+        ctx.moveTo(start.x,start.y);
+        ctx.quadraticCurveTo(middle.x,middle.y,end.x,end.y);
+      }
+    }
     ctx.stroke();
     ctx.restore();
   }

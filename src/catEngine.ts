@@ -751,12 +751,16 @@ export class KuroCatEngine {
     this.wakeRendering();
   }
 
-  private readonly clipKeyboardSurface = (ctx: CanvasRenderingContext2D): void => {
+  private readonly clipKeyboardSurface = (ctx: CanvasRenderingContext2D, includeBezel = false): void => {
     ctx.save();
     ctx.translate(this.kbCenterX, this.kbCenterY + this.kbBounce * 1.1 + this.deskHopY);
     ctx.rotate(this.kbTiltRad);
-    this.trapezoidPath(ctx, this.kbWidth * 0.955 / 2, this.kbWidth * 1.035 / 2,
-      -this.kbHeight / 2, this.kbHeight / 2, 6.5);
+    // The dragon crosses the outer rim on the way to the keys. Allow for its
+    // antialiased outline, including the wider stroke in key selection mode.
+    const insetX = includeBezel ? -1.5 : 5;
+    const insetY = includeBezel ? -1.5 : 4;
+    this.trapezoidPath(ctx, this.kbWidth * 0.955 / 2 - insetX, this.kbWidth * 1.035 / 2 - insetX,
+      -this.kbHeight / 2 + insetY, this.kbHeight / 2 - insetY, includeBezel ? 8 : 3.5);
     ctx.restore();
     ctx.clip();
   };
@@ -1258,9 +1262,6 @@ export class KuroCatEngine {
       this.mouseLeftDown || this.mouseRightDown || now - this.lastMouseMoveAt < 320;
     const rawKeyPt = this.getKeyWorldCenter(spec);
     const useTail = this.shouldUseTailForKey(spec, rawKeyPt, activelyMousing, prevAnyKeyAt, now);
-    (this as unknown as { __dbgUseTail?: boolean }).__dbgUseTail = useTail;
-    (this as unknown as { __dbgMode?: string }).__dbgMode = this.tailKeyMode;
-    (this as unknown as { __dbgKey?: string }).__dbgKey = spec.id;
 
     if (isHumanoidBreed(this.catBreed)) {
       const dafeiyuLayout = this.buildDaFeiYuLayout();
