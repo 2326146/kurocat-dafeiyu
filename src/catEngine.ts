@@ -1258,6 +1258,9 @@ export class KuroCatEngine {
       this.mouseLeftDown || this.mouseRightDown || now - this.lastMouseMoveAt < 320;
     const rawKeyPt = this.getKeyWorldCenter(spec);
     const useTail = this.shouldUseTailForKey(spec, rawKeyPt, activelyMousing, prevAnyKeyAt, now);
+    (this as unknown as { __dbgUseTail?: boolean }).__dbgUseTail = useTail;
+    (this as unknown as { __dbgMode?: string }).__dbgMode = this.tailKeyMode;
+    (this as unknown as { __dbgKey?: string }).__dbgKey = spec.id;
 
     if (isHumanoidBreed(this.catBreed)) {
       const dafeiyuLayout = this.buildDaFeiYuLayout();
