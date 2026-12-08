@@ -21,6 +21,7 @@ export interface TailAnimAnchors {
   root: { x: number; y: number };
   /** 待机第 0 帧的尾尖坐标，用来推算素材本身的朝向 */
   tip: { x: number; y: number };
+  contact: { x: number; y: number };
   /** 素材像素 → 逻辑像素 */
   logicalScale: number;
   /** 播放帧率 */
@@ -55,72 +56,38 @@ export class TailAnimPlayer {
   private segment: TailAnimSegment = 'idle';
   private frame = 0;
   private acc = 0;
-  private holding = false;
-  private releasedPending = false;
+  constructor(readonly config: TailAnimAnchors) {}
 
-  constructor(private readonly anchors: TailAnimAnchors) {}
-
-  /** 素材自身的朝向（尾根→尾尖），用于把旋转对齐到目标方向 */
-  get artAngle(): number {
-    const { root, tip } = this.anchors;
-    return Math.atan2(tip.y - root.y, tip.x - root.x);
+  get aimWeight(): number {
+    let p = 0;
+    if (this.segment === 'lift') p = (this.frame + 1) / 8;
+    if (this.segment === 'strike') p = Math.min(1, (this.frame + 5) / 8);
+    if (this.segment === 'settle') p = (6 - this.frame) / 7;
+    return p * p * (3 - 2 * p);
   }
 
-  get config(): TailAnimAnchors {
-    return this.anchors;
+  reset(): void {
+    this.segment = 'idle';
+    this.frame = this.acc = 0;
   }
 
-  get isPlaying(): boolean {
-    return this.segment !== 'idle';
+  trigger(): boolean {
+    if (this.segment !== 'idle') return false;
+    this.segment = 'lift';
+    this.frame = this.acc = 0;
+    return true;
   }
 
-  /** 引擎每帧调用；holding 表示当前有分配给尾巴的键按住 */
-  update(dtMs: number, holding: boolean): void {
-    if (holding && !this.holding) {
-      // 开始拍键：先抬尾再拍下
-      this.segment = 'lift';
-      this.frame = 0;
-      this.acc = 0;
-      this.releasedPending = false;
-    } else if (!holding && this.holding) {
-      this.releasedPending = true;
-    }
-    this.holding = holding;
-
-    const frameMs = 1000 / this.anchors.fps;
-    this.acc += dtMs;
+  update(dtMs: number): void {
+    const frameMs = 1000 / this.config.fps;
+    this.acc += Math.max(0, dtMs);
     while (this.acc >= frameMs) {
       this.acc -= frameMs;
-      this.advance();
-    }
-  }
-
-  private advance(): void {
-    const frames = this.sets[this.segment];
-    if (!frames.length) return;
-
-    if (this.segment === 'idle') {
-      this.frame = (this.frame + 1) % frames.length;
-      return;
-    }
-    if (this.frame < frames.length - 1) {
-      this.frame++;
-      return;
-    }
-    // 段末
-    if (this.segment === 'lift') {
-      this.segment = 'strike';
+      if (++this.frame < this.sets[this.segment].length) continue;
       this.frame = 0;
-    } else if (this.segment === 'strike') {
-      // 一直停在触键后的最后一帧，直到松手
-      if (this.releasedPending) {
-        this.segment = 'settle';
-        this.frame = 0;
-        this.releasedPending = false;
-      }
-    } else if (this.segment === 'settle') {
-      this.segment = 'idle';
-      this.frame = 0;
+      if (this.segment === 'lift') this.segment = 'strike';
+      else if (this.segment === 'strike') this.segment = 'settle';
+      else this.segment = 'idle';
     }
   }
 

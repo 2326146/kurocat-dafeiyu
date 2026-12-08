@@ -289,6 +289,7 @@ export const SKIN_GPT_DRAGON: HumanoidSkin = {
     canvas: { w: 640, h: 383 },
     root: { x: 48, y: 195 },
     tip: { x: 551, y: 102 },
+    contact: { x: 537, y: 309 },
     logicalScale: 0.225,
     fps: 24,
   },
@@ -509,6 +510,8 @@ export class DaFeiYuRenderer {
   }
 
   public resetTailMotion(): void {
+    this.tailAnim?.reset();
+    this.lastAnimNow = 0;
     this.tailPose = null;
     this.tailSpriteDrawn = false;
     this.tail.initialized = false;
@@ -551,6 +554,7 @@ export class DaFeiYuRenderer {
   public triggerTailPreview(pt: { x: number; y: number }, layout: DaFeiYuLayout): void {
     if (layout.privacyMode) return;
     const now = performance.now();
+    if (this.tailAnim) { this.startPaintedStrike(pt, layout, now); return; }
     this.lastKeyGazeAt = now;
     this.lastKeyPtX = pt.x;
     this.lastKeyPtY = pt.y;
@@ -590,6 +594,10 @@ export class DaFeiYuRenderer {
     const mouseBusy = layout.mouseLeft || layout.mouseRight || now - layout.mouseActiveAt < 900;
     const isLeftSide = pt.x < layout.kbCenterX - 2;
 
+    if (useTail && this.tailAnim) {
+      this.startPaintedStrike(pt, layout, now);
+      return;
+    }
     if (useTail) {
       // Animated ocean-blue whale tail slap onto any configured/smart key!
       this.tail.slapAt = now;
@@ -1281,8 +1289,8 @@ export class DaFeiYuRenderer {
     if (this.tailAnim) {
       const animDt = this.lastAnimNow ? Math.min(64, now - this.lastAnimNow) : 16;
       this.lastAnimNow = now;
-      this.tailAnim.update(animDt, this.tail.heldVks.size > 0);
-      if (!this.tailAnim.overKeyboard) this.drawTailAnimFrame(ctx, g);
+      this.tailAnim.update(animDt);
+      this.drawTailAnimFrame(ctx, g, layout, false);
     }
     this.tailSpriteDrawn = this.skin.tail && !this.tailAnim
       ? this.drawSpriteTail(ctx, now, 'back', layout)
@@ -1447,7 +1455,7 @@ export class DaFeiYuRenderer {
     // 2) Only draw the arching front half & fluke of the whale tail in foreground while slapping a key,
     // keeping the waist root strictly behind her body & keyboard bezel!
     if (this.tailAnim) {
-      if (this.tailAnim.overKeyboard) this.drawTailAnimFrame(ctx, g);
+      if (this.tailAnim.overKeyboard) this.drawTailAnimFrame(ctx, g, layout, true);
     } else if (this.tail.phase > 0 && this.tailSpriteDrawn) {
       this.drawSpriteTail(ctx, now, 'front', layout);
     }
@@ -1800,31 +1808,46 @@ export class DaFeiYuRenderer {
     ctx.restore();
   }
 
-  /** 画当前这一帧动画尾巴（根固定、整体旋转到目标方向） */
-  private drawTailAnimFrame(
-    ctx: CanvasRenderingContext2D,
-    g: { drawW: number; spritePointToWorld: (x: number, y: number) => { x: number; y: number } },
-  ): void {
+  private startPaintedStrike(pt: { x: number; y: number }, layout: DaFeiYuLayout, now: number): void {
     const player = this.tailAnim;
     if (!player) return;
-    const img = player.currentImage();
-    if (!img) return;
-    const cfg = player.config;
-    const rootWorld = g.spritePointToWorld(0.56, 0.785);
-    const scale = cfg.logicalScale * (g.drawW / 224);
-    let delta = 0;
-    if (this.tail.heldVks.size > 0) {
-      const ang = Math.atan2(
-        this.tail.slapTargetY - rootWorld.y,
-        this.tail.slapTargetX - rootWorld.x,
-      );
-      delta = ang - player.artAngle;
+    const { root, contact, logicalScale } = player.config;
+    const anchor = this.tailAnchor(this.computeGeom(now, layout));
+    const dx = pt.x - anchor.x;
+    const dy = pt.y + layout.kbSurfaceY - layout.kbCenterY - anchor.y;
+    const theta = Math.atan2(dy, dx);
+    const radius = Math.hypot(contact.x - root.x, contact.y - root.y) * logicalScale;
+    // A four-pixel radial tolerance stays within the keycap. The engine has already lit the key.
+    if (theta < 0.20 || theta > 1.40 || Math.abs(Math.hypot(dx, dy) - radius) > 4) return;
+    if (player.trigger()) {
+      this.tail.slapTargetX = pt.x;
+      this.tail.slapTargetY = pt.y;
     }
+  }
+
+  private drawTailAnimFrame(
+    ctx: CanvasRenderingContext2D, g: ReturnType<DaFeiYuRenderer['computeGeom']>,
+    layout: DaFeiYuLayout, front: boolean,
+  ): void {
+    const player = this.tailAnim;
+    const img = player?.currentImage();
+    if (!player || !img) return;
+    const { root, contact, logicalScale, canvas } = player.config;
+    const anchor = this.tailAnchor(g);
+    const targetAngle = Math.atan2(
+      this.tail.slapTargetY + layout.kbSurfaceY - layout.kbCenterY - anchor.y,
+      this.tail.slapTargetX - anchor.x,
+    ) - Math.atan2(contact.y - root.y, contact.x - root.x);
+    const rest = this.bodyTilt + 0.175;
     ctx.save();
-    ctx.translate(rootWorld.x, rootWorld.y);
-    ctx.rotate(delta);
-    ctx.scale(scale, scale);
-    ctx.drawImage(img, -cfg.root.x, -cfg.root.y);
+    if (front) layout.clipKeyboardSurface(ctx);
+    ctx.translate(anchor.x, anchor.y);
+    ctx.rotate(rest + (targetAngle - rest) * player.aimWeight);
+    ctx.scale(logicalScale, logicalScale);
+    // Even if the character leans over the keyboard, the attachment cannot enter the front pass.
+    const from = front ? Math.round(root.x + (contact.x - root.x) * 0.38) : 0;
+    ctx.drawImage(img, from, 0, canvas.w - from, canvas.h,
+      from - root.x, -root.y, canvas.w - from, canvas.h);
     ctx.restore();
   }
 
