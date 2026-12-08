@@ -1817,8 +1817,14 @@ export class DaFeiYuRenderer {
     const dy = pt.y + layout.kbSurfaceY - layout.kbCenterY - anchor.y;
     const theta = Math.atan2(dy, dx);
     const radius = Math.hypot(contact.x - root.x, contact.y - root.y) * logicalScale;
-    // A four-pixel radial tolerance stays within the keycap. The engine has already lit the key.
-    if (theta < 0.20 || theta > 1.40 || Math.abs(Math.hypot(dx, dy) - radius) > 4) return;
+    const dist = Math.hypot(dx, dy);
+    // 原来这里是「距离必须落在 radius±4 px 的环上」，等于要求键帽正好在
+    // 尾巴够得着的那一圈，实际几乎没有键满足，尾巴永远不拍。
+    // 改成区间：朝向右下方、且距离在够得着范围的 40%~200% 之内就拍。
+    // 腰部挂点偏右，左侧的键（Tab 等）角度会超过 π/2 甚至接近 π，
+    // 所以扇区放到 0.02–2.9 弧度，只排除正上方和左侧偏上的键。
+    if (theta < 0.02 || theta > 2.9) return;
+    if (dist < radius * 0.4 || dist > radius * 2.0) return;
     if (player.trigger()) {
       this.tail.slapTargetX = pt.x;
       this.tail.slapTargetY = pt.y;
