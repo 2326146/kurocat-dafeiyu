@@ -1,4 +1,5 @@
 import { drawSpriteTailMesh, getSpriteTailMesh, posePaintedTail, poseTailOnSpine, type SpriteTailPose } from './spriteTailMesh';
+import { TailAnimPlayer, type TailAnimAnchors } from './tailAnimation';
 import idleUrl from './assets/dafeiyu/notail_idle.png';
 // 眨眼用的立绘是从 idle 重新合成出来的：只替换眼睛区域的像素，
 // 脸颊、腮红、嘴角、明暗都保持 idle 原样，整图切换也不会「变脸」。
@@ -155,6 +156,8 @@ export interface HumanoidSkin {
   noteColor: string;
   /** 耳机上的点缀色 */
   headphoneAccent: string;
+  /** 逐帧动画尾巴。给了就用动画播放，优先级高于贴图尾 */
+  tailAnim?: TailAnimAnchors;
   /**
    * 贴图尾巴。给了就画贴图尾（Grok、后续的龙娘/猫娘）；
    * 没给则沿用大肥鱼的程序化鲸尾。
@@ -282,6 +285,13 @@ export const SKIN_GPT_DRAGON: HumanoidSkin = {
   noteColor: '#c9a8f0',
   headphoneAccent: '#ab91ce',
   chatAnchor: { x: 198, y: 90 },
+  tailAnim: {
+    canvas: { w: 640, h: 383 },
+    root: { x: 48, y: 195 },
+    tip: { x: 551, y: 102 },
+    logicalScale: 0.225,
+    fps: 24,
+  },
   tail: {
     url: dragonTailUrl,
     root: { x: 27, y: 208 },
@@ -352,6 +362,10 @@ export class DaFeiYuRenderer {
   private headphoneLayer: HTMLCanvasElement | null = null;
   /** 贴图尾巴的图片（按皮肤加载） */
   private tailImg: HTMLImageElement | null = null;
+  /** 逐帧动画尾巴的播放器（按皮肤创建） */
+  private tailAnim: TailAnimPlayer | null = null;
+  /** 上一帧时间戳，用于给动画播放器算 dt */
+  private lastAnimNow = 0;
   /** 前景与背后共用本帧已生成的贴图尾姿态。 */
   private tailSpriteDrawn = false;
   private tailPose: SpriteTailPose | null = null;
@@ -487,6 +501,7 @@ export class DaFeiYuRenderer {
     this.hairBangsAttempted = false;
     this.headphoneLayer = null;
     this.loadSkinTail(skin);
+    this.tailAnim = skin.tailAnim ? new TailAnimPlayer(skin.tailAnim) : null;
   }
 
   public getSkinId(): 'dafeiyu' | 'claude' | 'grok' | 'gpt_dragon' | 'gemini_cat' {
@@ -1263,7 +1278,13 @@ export class DaFeiYuRenderer {
     const tailRoot = this.tailAnchor(g);
     const tipX = tailRoot.x + this.tail.relX;
     const tipY = tailRoot.y + this.tail.relY;
-    this.tailSpriteDrawn = this.skin.tail
+    if (this.tailAnim) {
+      const animDt = this.lastAnimNow ? Math.min(64, now - this.lastAnimNow) : 16;
+      this.lastAnimNow = now;
+      this.tailAnim.update(animDt, this.tail.heldVks.size > 0);
+      if (!this.tailAnim.overKeyboard) this.drawTailAnimFrame(ctx, g);
+    }
+    this.tailSpriteDrawn = this.skin.tail && !this.tailAnim
       ? this.drawSpriteTail(ctx, now, 'back', layout)
       : false;
     this.drawWhaleTail(
@@ -1425,7 +1446,9 @@ export class DaFeiYuRenderer {
 
     // 2) Only draw the arching front half & fluke of the whale tail in foreground while slapping a key,
     // keeping the waist root strictly behind her body & keyboard bezel!
-    if (this.tail.phase > 0 && this.tailSpriteDrawn) {
+    if (this.tailAnim) {
+      if (this.tailAnim.overKeyboard) this.drawTailAnimFrame(ctx, g);
+    } else if (this.tail.phase > 0 && this.tailSpriteDrawn) {
       this.drawSpriteTail(ctx, now, 'front', layout);
     }
     if (this.tail.phase > 0.12 && !this.tailSpriteDrawn) {
@@ -1774,6 +1797,34 @@ export class DaFeiYuRenderer {
       ctx.quadraticCurveTo(7.2, -6.0, 6.4, 0.6);
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  /** 画当前这一帧动画尾巴（根固定、整体旋转到目标方向） */
+  private drawTailAnimFrame(
+    ctx: CanvasRenderingContext2D,
+    g: { drawW: number; spritePointToWorld: (x: number, y: number) => { x: number; y: number } },
+  ): void {
+    const player = this.tailAnim;
+    if (!player) return;
+    const img = player.currentImage();
+    if (!img) return;
+    const cfg = player.config;
+    const rootWorld = g.spritePointToWorld(0.56, 0.785);
+    const scale = cfg.logicalScale * (g.drawW / 224);
+    let delta = 0;
+    if (this.tail.heldVks.size > 0) {
+      const ang = Math.atan2(
+        this.tail.slapTargetY - rootWorld.y,
+        this.tail.slapTargetX - rootWorld.x,
+      );
+      delta = ang - player.artAngle;
+    }
+    ctx.save();
+    ctx.translate(rootWorld.x, rootWorld.y);
+    ctx.rotate(delta);
+    ctx.scale(scale, scale);
+    ctx.drawImage(img, -cfg.root.x, -cfg.root.y);
     ctx.restore();
   }
 
